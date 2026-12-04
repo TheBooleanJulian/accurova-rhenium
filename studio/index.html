@@ -739,18 +739,18 @@ function showIn(path) { return h('button', { class: 'btn btn--sm', type: 'button
 
 /* ================================================================ POLAROID */
 function viewPolaroid() {
-  const f = Object.assign({ template: 1, photos: '', output: '', duration: 90, music: '', background: '', end_card: '', desk: '', size: '1920x1080', order: 'time', limit: null, seed: null, grain: null, card_scale: null, interval: null, hold: null, per_page: null, grade: null, best: false, watch: false, outputTouched: false, logo: '', title: '', subtitle: '', credit: '', no_intro_title: false, slide_hold: null, xfade: null, zoom: null, end_hold: null }, store.get('polaroid', {}));
+  const f = Object.assign({ template: 1, photos: '', output: '', duration: 90, music: '', background: '', end_card: '', desk: '', size: '1920x1080', order: 'time', limit: null, seed: null, grain: null, card_scale: null, interval: null, hold: null, per_page: null, grade: null, best: false, watch: false, outputTouched: false, logo: '', title: '', subtitle: '', credit: '', no_intro_title: false, slide_hold: null, xfade: null, zoom: null, end_hold: null, trans: null, depth: null, beats_per_shot: null }, store.get('polaroid', {}));
   const save = () => store.set('polaroid', f);
-  const suffix = () => ({ 1: '_reel.mp4', 2: '_pile.mp4', 3: '_montage.mp4' })[f.template] || '_reel.mp4';
+  const suffix = () => ({ 1: '_reel.mp4', 2: '_pile.mp4', 3: '_montage.mp4', 4: '_cinematic.mp4' })[f.template] || '_reel.mp4';
   const autoOut = () => { if (!f.outputTouched && f.photos) { f.output = f.photos.replace(/[\\/]+$/, '') + suffix(); const o = $('#pol-out input'); if (o) o.value = f.output; } };
   const last = store.get('polaroid-last', '');
-  const t1 = f.template === 1, t3 = f.template === 3;
+  const t1 = f.template === 1, t3 = f.template === 3 || f.template === 4, t4 = f.template === 4;
   const page = h('div', { class: 'page' },
     h('div', { class: 'page__head' }, h('div', { class: 'col' }, h('h1', { class: 'display-lg' }, 'Polaroid recap'),
       h('span', { class: 'body-sm' }, 'A folder of event photos becomes a highlight video. Photos play in capture order.'))),
     flashSlot(),
     h('div', { class: 'tabs', role: 'tablist' },
-      [[1, 'Float'], [2, 'Pile'], [3, 'Montage']].map(([v, l]) => h('button', { class: 'tab', role: 'tab', type: 'button', 'aria-selected': f.template === v ? 'true' : 'false', onclick: () => { f.template = v; autoOut(); save(); render(); } }, l))),
+      [[1, 'Float'], [2, 'Pile'], [3, 'Montage'], [4, 'Cinematic']].map(([v, l]) => h('button', { class: 'tab', role: 'tab', type: 'button', 'aria-selected': f.template === v ? 'true' : 'false', onclick: () => { f.template = v; autoOut(); save(); render(); } }, l))),
     h('div', { class: 'grid2' },
       h('div', { class: 'col' },
         h('section', { class: 'panel panel--bracket col' },
@@ -776,7 +776,13 @@ function viewPolaroid() {
             field('Size', select(f.size, [['1920x1080', '1920 x 1080'], ['1080x1920', '1080 x 1920 vertical'], ['1080x1080', '1080 x 1080'], ['3840x2160', '3840 x 2160 (4K)']], v => { f.size = v; save(); })),
             field('Order', select(f.order, [['time', 'Capture time'], ['name', 'File name'], ['random', 'Random']], v => { f.order = v; save(); })),
             field('Max photos', numInput(f.limit, v => { f.limit = v; save(); }, { min: 1, placeholder: 'all' })),
-            ...(t3 ? [
+            ...(t4 ? [
+              field('Per photo (s)', numInput(f.slide_hold, v => { f.slide_hold = v; save(); }, { min: 1, placeholder: '2.8' }), 'With music: rounded to whole beats.'),
+              field('Beats per photo', numInput(f.beats_per_shot, v => { f.beats_per_shot = v; save(); }, { min: 1, placeholder: 'auto' })),
+              field('Transition (s)', numInput(f.trans, v => { f.trans = v; save(); }, { min: 0.2, placeholder: '0.8' })),
+              field('3D strength', numInput(f.depth, v => { f.depth = v; save(); }, { min: 0, max: 2, placeholder: '1.0' }), '0 = flat moves.'),
+              field('End card (s)', numInput(f.end_hold, v => { f.end_hold = v; save(); }, { min: 0.5, placeholder: '3.4' })),
+              field('Move seed', numInput(f.seed, v => { f.seed = v; save(); }, { min: 0, placeholder: '7' }))] : t3 ? [
               field('Per photo (s)', numInput(f.slide_hold, v => { f.slide_hold = v; save(); }, { min: 0.5, placeholder: '2.6' })),
               field('Crossfade (s)', numInput(f.xfade, v => { f.xfade = v; save(); }, { min: 0, placeholder: '0.6' })),
               field('Move amount', numInput(f.zoom, v => { f.zoom = v; save(); }, { min: 0, max: 0.5, placeholder: '0.10' })),
@@ -793,6 +799,7 @@ function viewPolaroid() {
             t3 ? toggle('No title on the first photo', f.no_intro_title, v => { f.no_intro_title = v; save(); }) : null),
           t1 && f.watch ? h('span', { class: 'field__help' }, 'Watch: re-renders 20 s after new photos stop arriving, until you stop the job.') : null,
           h('div', { class: 'row' },
+            t4 ? h('button', { class: 'btn btn--lg', type: 'button', onclick: () => go_render(false, true) }, 'Stills') : null,
             h('button', { class: 'btn btn--lg', type: 'button', onclick: () => go_render(true) }, 'Draft'),
             h('button', { class: 'btn btn--primary btn--lg', type: 'button', onclick: () => go_render(false) }, 'Render')),
           activeJobsFor(j => j.kind === 'polaroid'))),
@@ -800,9 +807,9 @@ function viewPolaroid() {
         h('h2', { class: 'panel__title' }, 'Latest output', last ? showIn(last) : null),
         viewer(last, { empty: 'Render a recap and it plays here.' }),
         last ? h('span', { class: 'mono-sm muted' }, last) : null)));
-  function go_render(draft) {
+  function go_render(draft, stills = false) {
     if (!f.photos) return flash('warning', 'Choose a photo folder first', 'Use Browse next to "Photo folder".');
-    runJob({ tool: 'polaroid', ...f, draft, output: f.output || '' });
+    runJob({ tool: 'polaroid', ...f, draft, stills, output: f.output || '' });
   }
   return page;
 }
