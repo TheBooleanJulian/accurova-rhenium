@@ -1,8 +1,10 @@
 # Polaroid Reel
 
-Two templates: **template 1** (`polaroid_reel.py`, below) floats prints over a title frame;
+Three templates: **template 1** (`polaroid_reel.py`, below) floats prints over a title frame;
 **template 2** (`polaroid_pile.py`, see [Template 2](#template-2-pile--instant-camera-polaroid_pilepy))
-piles them on a desk and ends on an instant camera printing the end card.
+piles them on a desk and ends on an instant camera printing the end card;
+**template 3** (`montage_reel.py`, see [Template 3](#template-3-montage-montage_reelpy)) is a clean corporate
+slideshow that fades to white on the event logo.
 
 Template 1 turns a folder of event photos into a highlight video: photos float in as polaroid prints over the
 event background, rest with a gentle bob, then float back out. Photos play in the order they were
@@ -124,7 +126,52 @@ Assets in `template2/` came from the GLS26 project files (`GLS26_GLS Bumper - Po
 the desk (base colour, shading and paper texture, without the handwritten quotes), the polaroid
 frame, the camera and the GLS end card. The caption font is Dancing Script (SIL Open Font License).
 
-## Output format (both templates)
+## Template 3: montage (`montage_reel.py`)
+
+Post-event highlight montage for corporate clients. Each photo drifts with a slow push, pull or pan (never the
+same move twice in a row), photos crossfade, the event name sits over the opening shot, and the last photo fades
+to white into an end card with the event logo (or the event name in text if there is no logo), a second line and
+an optional credit. Built for landscape 3:2 camera photos in a 16:9 video (a light crop that keeps the upper part,
+where heads are). Portrait photos, or landscape photos in a vertical video, are shown whole over a blurred copy of
+themselves instead of being cropped hard.
+
+```bash
+python montage_reel.py "D:/Event/selects" -o recap.mp4 -t "Event Name 2026" -s "5 December 2026 | Singapore" \
+    -l "D:/Event/logo.png" -d 60 -m track.mp3
+python montage_reel.py "D:/Event/selects" -o draft.mp4 -t "Event Name 2026" --preview
+```
+
+Or drag a photo folder onto `make_reel_3.bat` (edit its `OPTIONS` line per event), or use the **Montage** tab of the
+Studio's Polaroid recap page.
+
+| Option | Default | What it does |
+|---|---|---|
+| `-t, --title` | none | Event name: over the first photo, and on the end card (as text if no logo, under the logo if there is one) |
+| `-s, --subtitle` | none | Second line, e.g. date and city |
+| `-l, --logo` | none | End-card logo. PNG with transparency is best; empty margins are trimmed |
+| `--credit` | none | Small line at the bottom of the end card, e.g. `Photography by Accurova` |
+| `--no-intro-title` | | No title over the first photo |
+| `--ink` | `#0b1030` | End-card text colour on white |
+| `-d, --duration` | auto | Target length; per-photo time adapts (1.4 to 5 s), extra photos are dropped evenly |
+| `--hold` | 2.6 | Seconds per photo, crossfades included (when no `-d`) |
+| `--xfade` | 0.6 | Crossfade seconds; 0 = hard cuts |
+| `--zoom` | 0.10 | How far each photo pushes / pulls; 0 = still photos |
+| `--end-hold` | 3.4 | Seconds on the white end card |
+| `--seed` | 7 | Change for a different set of moves |
+| `-m`, `--limit`, `--order`, `--size`, `--fps`, `--preview`, `--best` | | Same as template 1 |
+
+Order is capture time (EXIF), like the other templates, so sync camera clocks or use `--order name`.
+Renders at about real time at 1080p (a 26 s sample took 26 s).
+
+**Trying it without photos:** `python samples/make_samples.py` draws 11 labelled placeholder event scenes (3:2, one
+portrait) and a fictional sample logo into `samples/` (not committed), then:
+
+```bash
+python montage_reel.py samples/photos -o sample_montage.mp4 --order name -l samples/sample_logo.png \
+    -t "Horizon Leaders Summit 2026" -s "5 December 2026 | Singapore" --credit "Photography by Accurova"
+```
+
+## Output format (all templates)
 
 Always an `.mp4` (any other extension given to `-o` is swapped for `.mp4`), encoded for playback on
 anything, including venue / projector media players: H.264 High profile, yuv420p, AAC 48 kHz,
