@@ -1,0 +1,3 @@
+# Template 4 (cinematic_reel.py) only: depth and people detection with ONNX Runtime, on the CPU.
+# Windows with any DirectX 12 GPU: swap for onnxruntime-directml (faster). NVIDIA + CUDA: onnxruntime-gpu.
+onnxruntime

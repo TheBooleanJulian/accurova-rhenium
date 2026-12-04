@@ -54,6 +54,17 @@ def test_montage_builds_argv(tmp_path, captured):
     assert '--grain' not in argv                                               # polaroid-only option
 
 
+def test_cinematic_builds_argv(tmp_path, captured):
+    photos = tmp_path / 'Event'; photos.mkdir()
+    studio.build_polaroid({'template': 4, 'photos': str(photos), 'title': 'Summit', 'depth': 0.5,
+                           'beats_per_shot': 4, 'stills': True, 'draft': True})
+    j = captured[0]
+    argv = j['argv']
+    assert argv[1].endswith('cinematic_reel.py') and '--title=Summit' in argv
+    assert argv[argv.index('--depth') + 1] == '0.5' and argv[argv.index('--beats-per-shot') + 1] == '4'
+    assert '--stills' in argv and '--preview' not in argv                     # stills wins over draft
+
+
 def test_montage_rejects_long_text(tmp_path, captured):
     photos = tmp_path / 'p'; photos.mkdir()
     with pytest.raises(ValueError):
