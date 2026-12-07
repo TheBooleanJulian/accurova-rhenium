@@ -1,7 +1,7 @@
-pillow
-numpy
-scipy
-astropy   # only for the optional ephemeris check (ephemeris.py)
-faster-whisper   # transcription (transcribe.py): interviews, presentations, talking heads. Models download on first use.
+pillow==13.0.0
+numpy==2.5.5
+scipy==1.18.1
+astropy==8.0.3  # only for the optional ephemeris check (ephemeris.py)
+faster-whisper==1.2.1  # transcription (transcribe.py): interviews, presentations, talking heads. Models download on first use.
 # The studio (studio.py) and longform.py add no packages: standard library + the above + ffmpeg
 # (on PATH, or the copy bundled with imageio-ffmpeg from polaroid-reel/requirements.txt).
