@@ -1,12 +1,14 @@
 # Polaroid Reel
 
-Four templates: **template 1** (`polaroid_reel.py`, below) floats prints over a title frame;
+Five templates: **template 1** (`polaroid_reel.py`, below) floats prints over a title frame;
 **template 2** (`polaroid_pile.py`, see [Template 2](#template-2-pile--instant-camera-polaroid_pilepy))
 piles them on a desk and ends on an instant camera printing the end card;
 **template 3** (`montage_reel.py`, see [Template 3](#template-3-montage-montage_reelpy)) is a clean corporate
 slideshow that fades to white on the event logo ("simple" mode); **template 4** (`cinematic_reel.py`, see
 [Template 4](#template-4-cinematic-cinematic_reelpy)) is its cinematic version: 3D camera moves, a title behind the
-people, depth transitions and cuts on the beat.
+people, depth transitions and cuts on the beat; **template 5** (`highlight_reel.py`, see
+[Template 5](#template-5-video-highlights-highlight_reelpy--m1)) takes a folder of event **videos**
+instead of photos (M1: shot segmentation + stills sheet; scoring and rendering follow).
 
 Template 1 turns a folder of event photos into a highlight video: photos float in as polaroid prints over the
 event background, rest with a gentle bob, then float back out. Photos play in the order they were
@@ -226,6 +228,26 @@ depth and get flatter moves. The people mask is trained on real photos: on illus
 title uses the nearest layer instead.
 
 Model licences: Depth Anything V2 Small, Apache-2.0; U2-Net, Apache-2.0. The models are downloaded, not committed.
+
+## Template 5: video highlights (`highlight_reel.py`) — M1
+
+Post-event highlights from a folder of **unculled event videos** (the other templates take photos).
+M1 is the analysis half: folder ingest, one cached ffmpeg analysis pass per file (shot detection,
+exposure/motion/blur series, loudness + silences), shot segmentation with flash and pan guards, and
+the approval artefacts — a stills contact sheet of every detected shot (source, timecode, duration)
+plus a JSON manifest. Scoring/selection (M2) and rendering (M3) build on the same cache.
+
+```bash
+python highlight_reel.py "D:/Event/videos" --stills            # sheet + manifest next to the output name
+python highlight_reel.py "D:/Event/videos" -o highlights --threshold 12   # LED walls/confetti: raise it
+```
+
+Or drag a video folder onto `make_reel_5.bat`. Analysis is cached per file under
+`~/.accurova-rhenium/cache/highlights/` (path + size + mtime + params), so re-runs are seconds.
+Needs ffmpeg ≥ 5.1 (`blurdetect`); without it, sharpness falls back to a Laplacian estimate and the
+manifest says so. Shots under 0.8 s merge into a neighbour; the sheet flags shots too short to use
+after 0.4 s handles. Chronology: `creation_time` tag, then file mtime, then name (`--order name`
+forces name order; `--recursive` scans subfolders).
 
 ## Output format (all templates)
 
