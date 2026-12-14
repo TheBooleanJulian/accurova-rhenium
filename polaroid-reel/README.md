@@ -229,17 +229,24 @@ title uses the nearest layer instead.
 
 Model licences: Depth Anything V2 Small, Apache-2.0; U2-Net, Apache-2.0. The models are downloaded, not committed.
 
-## Template 5: video highlights (`highlight_reel.py`) — M1
+## Template 5: video highlights (`highlight_reel.py`) — M1+M2
 
 Post-event highlights from a folder of **unculled event videos** (the other templates take photos).
-M1 is the analysis half: folder ingest, one cached ffmpeg analysis pass per file (shot detection,
-exposure/motion/blur series, loudness + silences), shot segmentation with flash and pan guards, and
-the approval artefacts — a stills contact sheet of every detected shot (source, timecode, duration)
-plus a JSON manifest. Scoring/selection (M2) and rendering (M3) build on the same cache.
+M1: folder ingest, one cached ffmpeg analysis pass per file (shot detection, exposure/motion/blur
+series, loudness + silences), shot segmentation with flash and pan guards. M2: every shot is scored
+(sharpness, exposure, audio energy, motion, duration fit; black/frozen/silent-dead shots are
+hard-rejected with the reason recorded) and a greedy diversity selection picks the best seconds
+across the whole event — per-source caps, temporal-bucket coverage, near-duplicate suppression,
+best sub-window per shot snapped to silence boundaries. The approval artefacts are a stills sheet of
+the **selected** shots (score-labelled) plus a JSON manifest explaining every accept/reject.
+Rendering (M3) builds on the same cache.
 
 ```bash
-python highlight_reel.py "D:/Event/videos" --stills            # sheet + manifest next to the output name
-python highlight_reel.py "D:/Event/videos" -o highlights --threshold 12   # LED walls/confetti: raise it
+python highlight_reel.py "D:/Event/videos" --stills            # 60 s selection, sheet + manifest
+python highlight_reel.py "D:/Event/videos" -d 90 --stills      # longer target (30/60/90 presets)
+python highlight_reel.py "D:/Event/videos" --exclude f01s003 --pin f02s000   # operator overrides
+python highlight_reel.py "D:/Event/videos" --all               # M1 view: every detected shot
+python highlight_reel.py "D:/Event/videos" --threshold 12      # LED walls/confetti: raise it
 ```
 
 Or drag a video folder onto `make_reel_5.bat`. Analysis is cached per file under
