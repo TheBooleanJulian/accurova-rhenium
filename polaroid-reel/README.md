@@ -1,10 +1,12 @@
 # Polaroid Reel
 
-Three templates: **template 1** (`polaroid_reel.py`, below) floats prints over a title frame;
+Four templates: **template 1** (`polaroid_reel.py`, below) floats prints over a title frame;
 **template 2** (`polaroid_pile.py`, see [Template 2](#template-2-pile--instant-camera-polaroid_pilepy))
 piles them on a desk and ends on an instant camera printing the end card;
 **template 3** (`montage_reel.py`, see [Template 3](#template-3-montage-montage_reelpy)) is a clean corporate
-slideshow that fades to white on the event logo.
+slideshow that fades to white on the event logo ("simple" mode); **template 4** (`cinematic_reel.py`, see
+[Template 4](#template-4-cinematic-cinematic_reelpy)) is its cinematic version: 3D camera moves, a title behind the
+people, depth transitions and cuts on the beat.
 
 Template 1 turns a folder of event photos into a highlight video: photos float in as polaroid prints over the
 event background, rest with a gentle bob, then float back out. Photos play in the order they were
@@ -170,6 +172,60 @@ portrait) and a fictional sample logo into `samples/` (not committed), then:
 python montage_reel.py samples/photos -o sample_montage.mp4 --order name -l samples/sample_logo.png \
     -t "Horizon Leaders Summit 2026" -s "5 December 2026 | Singapore" --credit "Photography by Accurova"
 ```
+
+## Template 4: cinematic (`cinematic_reel.py`)
+
+The fancy version of template 3: same input, same white end card, but the photos stop being flat slides. Each photo
+is analysed locally (`vision.py`): a **depth map** (Depth Anything V2 Small) and a **people mask** (U2-Net human
+segmentation), both through ONNX Runtime on this machine. That analysis drives everything below. **Nothing is
+generated**: every pixel in the video is still the photo, only moved, layered and revealed.
+
+| Effect | What it does |
+|---|---|
+| 3D camera moves | Dolly in / out, orbit left / right, crane up: near things move against the room (2.5D parallax). People are kept as rigid layers so faces never bend |
+| Title behind the people | The event name sits between the people and the room on the opening shot. The best "people in front of a room" photo among the first four opens the video |
+| Depth swap | The next photo replaces this one background-first: the room changes, then the people |
+| Depth reveal | The next photo builds up far to near: room first, people last |
+| Zoom-through | The camera rushes into the subject, a flash, and the next photo arrives from inside its subject |
+| Match cut | Two similar-looking shots in a row: the new subject starts where the old one was, then settles |
+| Cuts on the beat | With `-m`, every cut lands on a beat (Rhenium's `beats.py`), in even groups of beats |
+| Depth whiteout | The last photo turns white from the back of the room to the front, then the logo |
+
+```bash
+python cinematic_reel.py "D:/Event/selects" -o recap.mp4 --stills -t "Event Name 2026"    # contact sheet first
+python cinematic_reel.py "D:/Event/selects" -o recap.mp4 -t "Event Name 2026" -s "5 December 2026 | Singapore" \
+    -l "D:/Event/logo.png" -m track.mp3
+```
+
+Or `make_reel_4.bat`, or the **Cinematic** tab in the Studio (with a **Stills** button).
+
+| Option | Default | What it does |
+|---|---|---|
+| `-t`, `-s`, `-l`, `--credit`, `--no-intro-title`, `--ink`, `--end-hold` | | Same as template 3 |
+| `-m, --music` | none | Cuts land on its beats; the music fades out at the end |
+| `--hold` | 2.8 | Seconds per photo (with music: rounded to an even number of beats) |
+| `--beats-per-shot` | auto | Force the beats per photo, e.g. 4 |
+| `--trans` | 0.8 | Transition seconds |
+| `--depth` | 1.0 | Strength of the 3D moves; 0 = flat |
+| `-d, --duration` | auto | Target length without music |
+| `--stills` | | Contact sheet (`<output>.stills.jpg`) of every shot, transition, the whiteout and the end card: no video |
+| `--seed` | 7 | Different moves and transitions |
+| `--limit`, `--order`, `--size`, `--fps`, `--preview`, `--best` | | Same as template 1 |
+
+**Setup:** `setup.bat` installs `onnxruntime` (`requirements-ai.txt`) and downloads the two models (~280 MB, once) into
+`%USERPROFILE%\.accurova-rhenium\models`. Analysis is cached per photo, so only the first render of a folder pays for
+it (about 2 s a photo on a 2-core CPU). On a Windows PC with a DirectX 12 GPU, `pip install onnxruntime-directml` in
+place of `onnxruntime` makes it faster. Without onnxruntime or the models the template still runs: flat moves and
+dissolves only.
+
+**Speed:** about 10 frames a second at 1080p on 2 CPU cores (a 37 s video in ~2 minutes); faster on more cores.
+
+**Limits:** depth is estimated from a single photo, so the 3D move is kept small; very busy foregrounds can show a
+slight stretch at their edges during orbits (lower `--depth`). Drawn or graphic images (slides, logos) have little
+depth and get flatter moves. The people mask is trained on real photos: on illustrations it finds nobody and the
+title uses the nearest layer instead.
+
+Model licences: Depth Anything V2 Small, Apache-2.0; U2-Net, Apache-2.0. The models are downloaded, not committed.
 
 ## Output format (all templates)
 

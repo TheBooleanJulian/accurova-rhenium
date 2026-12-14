@@ -62,9 +62,15 @@ REM The rest of Accurova Rhenium (studio.bat, reel presets, interviews, presenta
 echo Installing the reel, interview and transcription packages (scipy, faster-whisper)...
 "%VPY%" -m pip install --disable-pip-version-check -r "%~dp0..\requirements.txt"
 if errorlevel 1 goto failed
+REM Template 4 (cinematic): depth + people detection, run locally. Optional: the template falls back without it.
+echo Installing the cinematic template's AI analysis (onnxruntime) and downloading its two models (~280 MB, once)...
+"%VPY%" -m pip install --disable-pip-version-check -r "%~dp0requirements-ai.txt"
+if errorlevel 1 echo   (skipped: the cinematic template will use flat moves until this succeeds)
+"%VPY%" "%~dp0vision.py" --fetch
+if errorlevel 1 echo   (models not downloaded yet: they download on the first cinematic render instead)
 echo.
 echo All set. Double-click studio.bat (one folder up) to open Accurova Rhenium,
-echo or drag a photo folder onto make_reel.bat (template 1) or make_reel_2.bat (template 2).
+echo or drag a photo folder onto make_reel.bat / make_reel_2.bat / make_reel_3.bat / make_reel_4.bat (templates 1-4).
 pause
 exit /b 0
 

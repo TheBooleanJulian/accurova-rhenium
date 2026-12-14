@@ -478,7 +478,8 @@ def need_file(p, what, folder=False):
 
 TEMPLATES = {1: ('polaroid_reel.py', '_reel.mp4', 'Polaroid float'),
              2: ('polaroid_pile.py', '_pile.mp4', 'Polaroid pile'),
-             3: ('montage_reel.py', '_montage.mp4', 'Montage')}
+             3: ('montage_reel.py', '_montage.mp4', 'Montage'),
+             4: ('cinematic_reel.py', '_cinematic.mp4', 'Cinematic')}
 
 
 def plain_text(v, limit=120):
@@ -503,7 +504,7 @@ def build_polaroid(a):
     if tpl == 1 and a.get('background'): argv += ['-b', need_file(a['background'], 'Background')]
     if tpl == 2 and a.get('end_card'): argv += ['-e', need_file(a['end_card'], 'End card')]
     if tpl == 2 and a.get('desk'): argv += ['--desk', need_file(a['desk'], 'Desk image')]
-    if tpl == 3:
+    if tpl in (3, 4):
         if a.get('logo'): argv += ['--logo', need_file(a['logo'], 'Logo')]
         for key, flag in (('title', '--title'), ('subtitle', '--subtitle'), ('credit', '--credit')):
             v = plain_text(a.get(key))
@@ -529,16 +530,25 @@ def build_polaroid(a):
                                   ('end_hold', '--end-hold', 0.5, 30)):
             v = num(a.get(key), lo, hi)
             if v is not None: argv += [flag, f'{v:g}']
+    elif tpl == 4:
+        for key, flag, lo, hi in (('slide_hold', '--hold', 1, 30), ('trans', '--trans', 0.2, 3), ('depth', '--depth', 0, 2),
+                                  ('end_hold', '--end-hold', 0.5, 30)):
+            v = num(a.get(key), lo, hi)
+            if v is not None: argv += [flag, f'{v:g}']
+        v = num(a.get('beats_per_shot'), 1, 32, int)
+        if v is not None: argv += ['--beats-per-shot', str(v)]
     else:
         v = num(a.get('per_page'), 1, 30, int)
         if v is not None: argv += ['--per-page', str(v)]
         v = num(a.get('grade'), 0, 2)
         if v is not None: argv += ['--grade', f'{v:g}']
-    if a.get('draft'): argv.append('--preview')
+    if tpl == 4 and a.get('stills'): argv.append('--stills')
+    elif a.get('draft'): argv.append('--preview')
     elif a.get('best'): argv.append('--best')
-    title = label + (' draft' if a.get('draft') else '') + \
+    title = label + (' stills' if tpl == 4 and a.get('stills') else ' draft' if a.get('draft') else '') + \
         f' – {os.path.basename(photos.rstrip(chr(92) + "/"))}'
-    return submit(title, argv, 'polaroid', [out])
+    outs = [os.path.splitext(out)[0] + '.stills.jpg'] if tpl == 4 and a.get('stills') else [out]
+    return submit(title, argv, 'polaroid', outs)
 
 
 def build_new(a):
