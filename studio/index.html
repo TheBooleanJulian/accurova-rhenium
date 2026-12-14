@@ -739,25 +739,30 @@ function showIn(path) { return h('button', { class: 'btn btn--sm', type: 'button
 
 /* ================================================================ POLAROID */
 function viewPolaroid() {
-  const f = Object.assign({ template: 1, photos: '', output: '', duration: 90, music: '', background: '', end_card: '', desk: '', size: '1920x1080', order: 'time', limit: null, seed: null, grain: null, card_scale: null, interval: null, hold: null, per_page: null, grade: null, best: false, watch: false, outputTouched: false }, store.get('polaroid', {}));
+  const f = Object.assign({ template: 1, photos: '', output: '', duration: 90, music: '', background: '', end_card: '', desk: '', size: '1920x1080', order: 'time', limit: null, seed: null, grain: null, card_scale: null, interval: null, hold: null, per_page: null, grade: null, best: false, watch: false, outputTouched: false, logo: '', title: '', subtitle: '', credit: '', no_intro_title: false, slide_hold: null, xfade: null, zoom: null, end_hold: null }, store.get('polaroid', {}));
   const save = () => store.set('polaroid', f);
-  const suffix = () => (f.template === 1 ? '_reel.mp4' : '_pile.mp4');
+  const suffix = () => ({ 1: '_reel.mp4', 2: '_pile.mp4', 3: '_montage.mp4' })[f.template] || '_reel.mp4';
   const autoOut = () => { if (!f.outputTouched && f.photos) { f.output = f.photos.replace(/[\\/]+$/, '') + suffix(); const o = $('#pol-out input'); if (o) o.value = f.output; } };
   const last = store.get('polaroid-last', '');
-  const t1 = f.template === 1;
+  const t1 = f.template === 1, t3 = f.template === 3;
   const page = h('div', { class: 'page' },
     h('div', { class: 'page__head' }, h('div', { class: 'col' }, h('h1', { class: 'display-lg' }, 'Polaroid recap'),
       h('span', { class: 'body-sm' }, 'A folder of event photos becomes a highlight video. Photos play in capture order.'))),
     flashSlot(),
     h('div', { class: 'tabs', role: 'tablist' },
-      [[1, 'Float'], [2, 'Pile']].map(([v, l]) => h('button', { class: 'tab', role: 'tab', type: 'button', 'aria-selected': f.template === v ? 'true' : 'false', onclick: () => { f.template = v; autoOut(); save(); render(); } }, l))),
+      [[1, 'Float'], [2, 'Pile'], [3, 'Montage']].map(([v, l]) => h('button', { class: 'tab', role: 'tab', type: 'button', 'aria-selected': f.template === v ? 'true' : 'false', onclick: () => { f.template = v; autoOut(); save(); render(); } }, l))),
     h('div', { class: 'grid2' },
       h('div', { class: 'col' },
         h('section', { class: 'panel panel--bracket col' },
-          h('h2', { class: 'panel__title' }, 'Inputs', h('span', { class: 'badge badge--cyan' }, t1 ? 'Template 1' : 'Template 2')),
+          h('h2', { class: 'panel__title' }, 'Inputs', h('span', { class: 'badge badge--cyan' }, 'Template ' + f.template)),
           pathField('Photo folder', f.photos, v => { f.photos = v; autoOut(); save(); }, { kind: 'folder', title: 'Choose the selects folder', help: 'Point at a selects folder, not the raw card dump.' }),
           pathField('Music', f.music, v => { f.music = v; save(); }, { filter: 'audio', clearable: true, placeholder: 'Optional', help: 'Looped or trimmed to fit, faded in and out.' }),
-          t1 ? pathField('Background', f.background, v => { f.background = v; save(); }, { filter: 'background', clearable: true, placeholder: 'Default: background.png', help: 'Image or looping video, cover-fitted.' })
+          t3 ? h('div', { class: 'col' },
+              pathField('Logo', f.logo, v => { f.logo = v; save(); }, { filter: 'image', clearable: true, placeholder: 'Optional: the end card shows the event name instead', help: 'Fades in on white at the end. A PNG with a transparent background works best.' }),
+              field('Event name', textInput(f.title, v => { f.title = v; save(); }, { maxlength: 120, placeholder: 'Horizon Leaders Summit 2026' }), 'Over the first photo, and on the end card.'),
+              field('Second line', textInput(f.subtitle, v => { f.subtitle = v; save(); }, { maxlength: 120, placeholder: '5 December 2026 | Singapore' })),
+              field('Credit', textInput(f.credit, v => { f.credit = v; save(); }, { maxlength: 120, placeholder: 'Optional, e.g. Photography by Accurova' }), 'Small line at the bottom of the end card.'))
+          : t1 ? pathField('Background', f.background, v => { f.background = v; save(); }, { filter: 'background', clearable: true, placeholder: 'Default: background.png', help: 'Image or looping video, cover-fitted.' })
             : h('div', { class: 'col' },
               pathField('End card', f.end_card, v => { f.end_card = v; save(); }, { filter: 'image', clearable: true, placeholder: 'Default: template2/end_card.png', help: 'The last print develops into this. Square works best.' }),
               pathField('Desk', f.desk, v => { f.desk = v; save(); }, { filter: 'image', clearable: true, placeholder: 'Default: template2/desk.jpg' }),
@@ -771,14 +776,21 @@ function viewPolaroid() {
             field('Size', select(f.size, [['1920x1080', '1920 x 1080'], ['1080x1920', '1080 x 1920 vertical'], ['1080x1080', '1080 x 1080'], ['3840x2160', '3840 x 2160 (4K)']], v => { f.size = v; save(); })),
             field('Order', select(f.order, [['time', 'Capture time'], ['name', 'File name'], ['random', 'Random']], v => { f.order = v; save(); })),
             field('Max photos', numInput(f.limit, v => { f.limit = v; save(); }, { min: 1, placeholder: 'all' })),
+            ...(t3 ? [
+              field('Per photo (s)', numInput(f.slide_hold, v => { f.slide_hold = v; save(); }, { min: 0.5, placeholder: '2.6' })),
+              field('Crossfade (s)', numInput(f.xfade, v => { f.xfade = v; save(); }, { min: 0, placeholder: '0.6' })),
+              field('Move amount', numInput(f.zoom, v => { f.zoom = v; save(); }, { min: 0, max: 0.5, placeholder: '0.10' })),
+              field('End card (s)', numInput(f.end_hold, v => { f.end_hold = v; save(); }, { min: 0.5, placeholder: '3.4' })),
+              field('Move seed', numInput(f.seed, v => { f.seed = v; save(); }, { min: 0, placeholder: '7' }))] : [
             t1 ? field('Interval (s)', numInput(f.interval, v => { f.interval = v; save(); }, { min: 0.05, placeholder: '1.2' })) : field('Per pile', numInput(f.per_page, v => { f.per_page = v; save(); }, { min: 1, placeholder: '9' })),
             t1 ? field('Hold (s)', numInput(f.hold, v => { f.hold = v; save(); }, { min: 0.1, placeholder: '3.0' })) : field('Grade', numInput(f.grade, v => { f.grade = v; save(); }, { min: 0, max: 2, placeholder: '1.0' })),
             field('Grain', numInput(f.grain, v => { f.grain = v; save(); }, { min: 0, placeholder: t1 ? '6' : '5' })),
             field('Card scale', numInput(f.card_scale, v => { f.card_scale = v; save(); }, { min: 0.3, max: 3, placeholder: '1.0' })),
-            field('Layout seed', numInput(f.seed, v => { f.seed = v; save(); }, { min: 0, placeholder: '7' }))),
+            field('Layout seed', numInput(f.seed, v => { f.seed = v; save(); }, { min: 0, placeholder: '7' }))])),
           h('div', { class: 'row' },
             toggle('Best quality', f.best, v => { f.best = v; save(); }),
-            t1 ? toggle('Watch folder', f.watch, v => { f.watch = v; save(); }) : null),
+            t1 ? toggle('Watch folder', f.watch, v => { f.watch = v; save(); }) : null,
+            t3 ? toggle('No title on the first photo', f.no_intro_title, v => { f.no_intro_title = v; save(); }) : null),
           t1 && f.watch ? h('span', { class: 'field__help' }, 'Watch: re-renders 20 s after new photos stop arriving, until you stop the job.') : null,
           h('div', { class: 'row' },
             h('button', { class: 'btn btn--lg', type: 'button', onclick: () => go_render(true) }, 'Draft'),

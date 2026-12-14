@@ -40,6 +40,29 @@ def test_polaroid_builds_argv(tmp_path, captured):
     assert '--watch' not in argv
 
 
+def test_montage_builds_argv(tmp_path, captured):
+    photos = tmp_path / 'Event'; photos.mkdir()
+    logo = tmp_path / 'logo.png'; logo.write_bytes(b'png')
+    studio.allow(str(logo))
+    studio.build_polaroid({'template': 3, 'photos': str(photos), 'duration': 45, 'logo': str(logo),
+                           'title': '-Summit 2026', 'subtitle': 'Line\ntwo', 'slide_hold': 3, 'grain': 9})
+    argv = captured[0]['argv']
+    assert argv[1].endswith('montage_reel.py')
+    assert argv[argv.index('-o') + 1] == str(photos) + '_montage.mp4'
+    assert '--title=-Summit 2026' in argv and '--subtitle=Linetwo' in argv   # '=' form, control chars dropped
+    assert argv[argv.index('--logo') + 1] == str(logo) and argv[argv.index('--hold') + 1] == '3'
+    assert '--grain' not in argv                                               # polaroid-only option
+
+
+def test_montage_rejects_long_text(tmp_path, captured):
+    photos = tmp_path / 'p'; photos.mkdir()
+    with pytest.raises(ValueError):
+        studio.build_polaroid({'template': 3, 'photos': str(photos), 'title': 'x' * 500})
+    with pytest.raises(ValueError):
+        studio.build_polaroid({'template': 9, 'photos': str(photos)})
+    assert not captured
+
+
 @pytest.mark.parametrize('bad', [
     {'photos': ''},
     {'photos': 'Z:/definitely/not/here'},

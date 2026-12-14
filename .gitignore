@@ -16,6 +16,9 @@ __pycache__/
 polaroid-reel/*/
 !polaroid-reel/tests/
 !polaroid-reel/template2/
+!polaroid-reel/samples/
+polaroid-reel/samples/photos/
+polaroid-reel/samples/*.png
 polaroid-reel/*.mp4
 # Template artwork derived from the GLS26 client project (Global Leadership Summit branding).
 polaroid-reel/background.png

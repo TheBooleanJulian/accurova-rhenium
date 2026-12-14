@@ -476,11 +476,24 @@ def need_file(p, what, folder=False):
     return p
 
 
+TEMPLATES = {1: ('polaroid_reel.py', '_reel.mp4', 'Polaroid float'),
+             2: ('polaroid_pile.py', '_pile.mp4', 'Polaroid pile'),
+             3: ('montage_reel.py', '_montage.mp4', 'Montage')}
+
+
+def plain_text(v, limit=120):
+    """Free text for an on-screen line: one line, printable, capped."""
+    v = ''.join(ch for ch in str(v or '') if ch.isprintable()).strip()
+    if len(v) > limit: raise ValueError(f'Keep on-screen text under {limit} characters')
+    return v
+
+
 def build_polaroid(a):
     tpl = int(a.get('template', 1))
     photos = need_file(a.get('photos'), 'Photo folder', folder=True)
-    script = 'polaroid_reel.py' if tpl == 1 else 'polaroid_pile.py'
-    out = a.get('output') or (photos.rstrip('\\/') + ('_reel.mp4' if tpl == 1 else '_pile.mp4'))
+    if tpl not in TEMPLATES: raise ValueError('Unknown recap template')
+    script, suffix, label = TEMPLATES[tpl]
+    out = a.get('output') or (photos.rstrip('\\/') + suffix)
     if not out.lower().endswith('.mp4'): out = os.path.splitext(out)[0] + '.mp4'
     if not os.path.isdir(os.path.dirname(os.path.abspath(out))): raise ValueError(f'Output folder does not exist: {out}')
     argv = [PY, os.path.join(POLAROID, script), photos, '-o', out]
@@ -490,14 +503,20 @@ def build_polaroid(a):
     if tpl == 1 and a.get('background'): argv += ['-b', need_file(a['background'], 'Background')]
     if tpl == 2 and a.get('end_card'): argv += ['-e', need_file(a['end_card'], 'End card')]
     if tpl == 2 and a.get('desk'): argv += ['--desk', need_file(a['desk'], 'Desk image')]
+    if tpl == 3:
+        if a.get('logo'): argv += ['--logo', need_file(a['logo'], 'Logo')]
+        for key, flag in (('title', '--title'), ('subtitle', '--subtitle'), ('credit', '--credit')):
+            v = plain_text(a.get(key))
+            if v: argv.append(f'{flag}={v}')                 # '=' form: text starting with '-' stays text
+        if a.get('no_intro_title'): argv.append('--no-intro-title')
     size = a.get('size')
     if size:
         if not re.fullmatch(r'\d{3,4}x\d{3,4}', size): raise ValueError('Size must look like 1920x1080')
         argv += ['--size', size]
     if a.get('order') in ('time', 'name', 'random'): argv += ['--order', a['order']]
-    for key, flag, lo, hi, kind in (('limit', '--limit', 1, 5000, int), ('seed', '--seed', 0, 10 ** 6, int),
-                                    ('grain', '--grain', 0, 50, float), ('card_scale', '--card-scale', 0.3, 3, float),
-                                    ('fps', '--fps', 12, 60, int)):
+    nums = [('limit', '--limit', 1, 5000, int), ('seed', '--seed', 0, 10 ** 6, int), ('fps', '--fps', 12, 60, int)]
+    if tpl in (1, 2): nums += [('grain', '--grain', 0, 50, float), ('card_scale', '--card-scale', 0.3, 3, float)]
+    for key, flag, lo, hi, kind in nums:
         v = num(a.get(key), lo, hi, kind)
         if v is not None: argv += [flag, f'{v:g}']
     if tpl == 1:
@@ -505,6 +524,11 @@ def build_polaroid(a):
             v = num(a.get(key), 0.05, 60)
             if v is not None: argv += [flag, f'{v:g}']
         if a.get('watch'): argv.append('--watch')
+    elif tpl == 3:
+        for key, flag, lo, hi in (('slide_hold', '--hold', 0.5, 30), ('xfade', '--xfade', 0, 5), ('zoom', '--zoom', 0, 0.5),
+                                  ('end_hold', '--end-hold', 0.5, 30)):
+            v = num(a.get(key), lo, hi)
+            if v is not None: argv += [flag, f'{v:g}']
     else:
         v = num(a.get('per_page'), 1, 30, int)
         if v is not None: argv += ['--per-page', str(v)]
@@ -512,7 +536,7 @@ def build_polaroid(a):
         if v is not None: argv += ['--grade', f'{v:g}']
     if a.get('draft'): argv.append('--preview')
     elif a.get('best'): argv.append('--best')
-    title = ('Polaroid float' if tpl == 1 else 'Polaroid pile') + (' draft' if a.get('draft') else '') + \
+    title = label + (' draft' if a.get('draft') else '') + \
         f' – {os.path.basename(photos.rstrip(chr(92) + "/"))}'
     return submit(title, argv, 'polaroid', [out])
 
