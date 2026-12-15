@@ -49,6 +49,18 @@ class Settings:
     order: str = "time"            # time (creation_time -> mtime -> name) or name
     recursive: bool = False
     analysis_width: int = 320
+    # M2 selection
+    target: float = 60.0           # target highlight length, seconds (D2: 30/60/90 presets)
+    max_shots: int = 0             # cap on selected shots (0 = no cap)
+    per_source_cap: int = 3        # max clips per source file
+    per_source_frac: float = 0.25  # ...or this fraction of target, whichever binds first
+    bucket_frac: float = 0.08      # temporal bucket size as a fraction of the event timeline
+    min_gap: float = 5.0           # seconds between accepted shots in the same file
+    dup_hamming: int = 10          # dHash distance at/below this = near-duplicate
+    window_min: float = 2.0        # selected sub-window clamp
+    window_max: float = 5.0
+    weights: dict = field(default_factory=lambda: {
+        "sharp": 0.30, "exposure": 0.25, "audio": 0.20, "motion": 0.15, "duration_fit": 0.10})
 
 
 @dataclass
@@ -58,6 +70,16 @@ class Shot:
     start: float
     end: float
     cut_score: float = 0.0         # scdet score at the cut that opened this shot
+    # M2 scoring/selection (filled by score_shots/select_shots)
+    sub: dict = field(default_factory=dict)
+    score: float = 0.0
+    reason: str = ""
+    flags: list = field(default_factory=list)
+    bucket: int = -1
+    hash: int | None = None
+    win_start: float = 0.0         # selected sub-window (source time)
+    win_end: float = 0.0
+    event_t: float = 0.0           # position on the folder-wide event timeline
 
     @property
     def dur(self) -> float:
@@ -171,7 +193,9 @@ def _parse_metadata(text: str) -> list[dict]:
         elif "=" in line and cur is not None:
             k, v = line.split("=", 1)
             try:
-                cur[k.strip()] = float(v)
+                val = float(v)
+                if math.isfinite(val):      # ebur128/blurdetect emit -inf/nan on silence/black
+                    cur[k.strip()] = val
             except ValueError:
                 pass
     return frames
@@ -308,6 +332,18 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
+def _same_scene(before, after, s: Settings) -> bool:
+    """before/after: dHash int, or (dHash, mean_luma, std_luma). Near-uniform
+    frames (black/gray cards) have uninformative hashes, so fall back to the
+    mean-luma jump for those."""
+    if isinstance(before, tuple) and isinstance(after, tuple):
+        (ha, ma, sa), (hb, mb, sb) = before, after
+        if sa < 5 and sb < 5:
+            return abs(ma - mb) <= 20
+        return hamming(ha, hb) <= s.flash_hamming
+    return hamming(before, after) <= s.flash_hamming
+
+
 def find_cuts(times, scores, mafd, s: Settings, hash_at=None) -> list[tuple[float, float]]:
     """Cut points (time, score). Pure logic: hash_at(t)->int|None supplies the
     flash guard's dHash (None disables the guard for that cut)."""
@@ -328,7 +364,7 @@ def find_cuts(times, scores, mafd, s: Settings, hash_at=None) -> list[tuple[floa
         t = times[i]
         if hash_at is not None:
             before, after = hash_at(t - 0.3), hash_at(t + 0.3)
-            if before is not None and after is not None and hamming(before, after) <= s.flash_hamming:
+            if before is not None and after is not None and _same_scene(before, after, s):
                 continue                  # same scene: flash/strobe transient
         cuts.append((t, score))
     return cuts
@@ -354,11 +390,210 @@ def shots_for_file(path: Path, info: dict, analysis: dict, s: Settings, file_idx
     v = analysis["video"]
     def hash_at(t):
         fr = grab_frame(path, min(max(t, 0.0), info["duration"] - 0.05), 160)
-        return dhash(fr) if fr is not None else None
+        if fr is None:
+            return None
+        g = np.asarray(fr.convert("L"), dtype=np.float32)
+        return (dhash(fr), float(g.mean()), float(g.std()))
     cuts = find_cuts(v["t"], v["scd_score"], v["scd_mafd"], s, hash_at)
     raw = segment(info["duration"], cuts, s)
     return [Shot(id=f"f{file_idx:02d}s{i:03d}", source=path, start=a, end=b, cut_score=sc)
             for i, (a, b, sc) in enumerate(raw)]
+
+
+# ─────────────────────────────── scoring (M2) ──────────────────────────────
+def _slice(series, times, a, b):
+    return [v for t, v in zip(times, series) if a <= t < b]
+
+
+def _pct_rank(values: list[float], v: float) -> float:
+    if not values:
+        return 0.5
+    return float(np.mean([x <= v for x in values]))
+
+
+def shot_aggregates(sh: Shot, analysis: dict) -> dict:
+    v, a = analysis["video"], analysis["audio"]
+    yavg = _slice(v["yavg"], v["t"], sh.start, sh.end) or [0.0]
+    ydif = _slice(v["ydif"], v["t"], sh.start, sh.end) or [0.0]
+    blur = _slice(v["blur"], v["t"], sh.start, sh.end) or [0.0]
+    yhigh = _slice(v["yhigh"], v["t"], sh.start, sh.end) or [0.0]
+    ylow = _slice(v["ylow"], v["t"], sh.start, sh.end) or [0.0]
+    loud_s = _slice(a["loud_s"], a["t"], sh.start, sh.end)
+    loud_m = _slice(a["loud_m"], a["t"], sh.start, sh.end)
+    onsets = sum(1 for x, y in zip(loud_m, loud_m[1:]) if y - x > 6.0)
+    return {
+        "black_frac": float(np.mean([y < 20 for y in yavg])),
+        "frozen_frac": float(np.mean([d < 0.5 for d in ydif])),
+        "blur_med": float(np.median(blur)),
+        "yavg_med": float(np.median(yavg)),
+        "clip_frac": float(np.mean([(h > 250 or l < 5) for h, l in zip(yhigh, ylow)])),
+        "ydif_med": float(np.median(ydif)),
+        "ydif_p90": float(np.percentile(ydif, 90)),
+        "loud_p90": float(np.percentile(loud_s, 90)) if loud_s else -120.0,
+        "onset_density": onsets / max(sh.dur, 0.1),
+        "blur_fallback": v["blur_fallback"],
+    }
+
+
+def score_shots(shots: list[Shot], analyses: dict, s: Settings) -> None:
+    """Fill sub-scores, composite score, hard-reject reasons. Percentile
+    normalisation is folder-wide (sharp within its metric group)."""
+    aggs = {}
+    for sh in shots:
+        aggs[sh.id] = shot_aggregates(sh, analyses[str(sh.source)])
+    sharp_groups = {True: [], False: []}
+    onset_vals = []
+    for sh in shots:
+        sharp_groups[aggs[sh.id]["blur_fallback"]].append(aggs[sh.id]["blur_med"])
+        onset_vals.append(aggs[sh.id]["onset_density"])
+    for sh in shots:
+        g = aggs[sh.id]
+        usable = sh.dur - 2 * s.handle
+        if not sh.usable(s):
+            sh.reason = "hard_reject:too_short"
+        elif g["black_frac"] > 0.6:
+            sh.reason = "hard_reject:black"
+        elif g["frozen_frac"] > 0.7:
+            sh.reason = "hard_reject:frozen"
+        elif g["loud_p90"] < -45 and g["ydif_med"] < 1.0:
+            sh.reason = "hard_reject:silent_dead"
+        if g["loud_p90"] < -45 and not sh.reason:
+            sh.flags.append("audio_dead")          # D4: keep silent-but-strong, flagged
+        # sharp: blurdetect blur grows with blur (lower = sharper); Laplacian inverse.
+        rank = _pct_rank(sharp_groups[g["blur_fallback"]], g["blur_med"])
+        sharp = rank if g["blur_fallback"] else 1.0 - rank
+        exposure = (1.0 - min(abs(g["yavg_med"] - 115) / 115, 1.0)) * (1.0 - g["clip_frac"])
+        audio = 0.7 * min(max((g["loud_p90"] + 40) / 25, 0.0), 1.0) \
+            + 0.3 * _pct_rank(onset_vals, g["onset_density"])
+        med = g["ydif_med"]
+        band = 1.0 - min(abs(med - 7.0) / 7.0, 1.0) if med >= 0 else 0.0
+        stability = 1.0 / (1.0 + max(g["ydif_p90"] / max(med, 0.1) - 1.0, 0.0) / 4.0)
+        motion = band * stability
+        if 2.5 <= usable <= 6.0:
+            fit = 1.0
+        else:
+            fit = max(0.0, 1.0 - (2.5 - usable if usable < 2.5 else usable - 6.0) / 4.0)
+        sh.sub = {"sharp": round(sharp, 3), "exposure": round(exposure, 3),
+                  "audio": round(audio, 3), "motion": round(motion, 3),
+                  "duration_fit": round(fit, 3),
+                  "black_frac": round(g["black_frac"], 3), "frozen_frac": round(g["frozen_frac"], 3),
+                  "loud_p90": round(g["loud_p90"], 1)}
+        w = s.weights
+        sh.score = round((w["sharp"] * sharp + w["exposure"] * exposure + w["audio"] * audio
+                          + w["motion"] * motion + w["duration_fit"] * fit)
+                         * (1 - g["black_frac"]) * (1 - g["frozen_frac"]), 4)
+
+
+def _frame_quality(analysis: dict, a: float, b: float):
+    """Per-frame quality proxy inside [a,b] for sub-window choice."""
+    v, au = analysis["video"], analysis["audio"]
+    loud = dict(zip([round(t, 2) for t in au["t"]], au["loud_m"]))
+    out = []
+    for t, y, d in zip(v["t"], v["yavg"], v["ydif"]):
+        if a <= t < b:
+            expo = 1.0 - min(abs(y - 115) / 115, 1.0)
+            mot = 1.0 - min(abs(d - 7.0) / 7.0, 1.0)
+            lm = loud.get(round(t, 2), -60.0)
+            out.append((t, expo + mot + min(max((lm + 40) / 25, 0.0), 1.0)))
+    return out
+
+
+def choose_window(sh: Shot, analysis: dict, s: Settings) -> None:
+    a, b = sh.start + s.handle, sh.end - s.handle
+    length = min(s.window_max, max(s.window_min, b - a))
+    if b - a <= length:
+        sh.win_start, sh.win_end = a, b
+        return
+    q = _frame_quality(analysis, a, b)
+    if not q:
+        sh.win_start, sh.win_end = a, a + length
+        return
+    best_t, best_sum = a, -1.0
+    times = [t for t, _ in q]
+    vals = [v for _, v in q]
+    for i, t in enumerate(times):
+        total = sum(v for tt, v in q if t <= tt < t + length)
+        if total > best_sum:
+            best_sum, best_t = total, t
+    sh.win_start = best_t
+    sh.win_end = min(best_t + length, b)
+    # snap out-point to a silence boundary within +-0.7 s
+    for s0, s1 in analysis["audio"]["silences"]:
+        for edge in (s0, s1):
+            if abs(edge - sh.win_end) <= 0.7 and sh.win_start + s.window_min <= edge <= b:
+                sh.win_end = edge
+
+
+def select_shots(shots: list[Shot], analyses: dict, s: Settings,
+                 exclude: set, pin: set, total_event: float) -> list[Shot]:
+    """Greedy diversity selection by score density. Deterministic; every
+    non-selected shot keeps its reason. Pins bypass quotas, not hard rejects."""
+    for sh in shots:
+        if sh.id in exclude and not sh.reason:
+            sh.reason = "excluded_by_operator"
+    n_buckets = max(1, int(round(1 / s.bucket_frac)))
+    for sh in shots:
+        sh.bucket = min(int(sh.event_t / max(total_event, 0.1) * n_buckets), n_buckets - 1)
+        if sh.hash is None:
+            fr = grab_frame(sh.source, (sh.start + sh.end) / 2, 160)
+            sh.hash = dhash(fr) if fr is not None else 0
+    candidates = [sh for sh in shots if not sh.reason]
+    candidates.sort(key=lambda sh: (-(sh.score / math.sqrt(max(sh.dur, 0.1))), sh.event_t, sh.id))
+    selected: list[Shot] = []
+    per_source: dict[str, list[Shot]] = {}
+    per_bucket: dict[int, int] = {}
+    bucket_cap = max(1, math.ceil(s.target / 3.5 / n_buckets))  # ~avg shot 3.5 s
+
+    def try_accept(sh: Shot, relax: bool) -> bool:
+        if sh.id in pin:
+            return True
+        if s.max_shots and len(selected) >= s.max_shots:
+            sh.reason = "rejected:shot_cap"
+            return False
+        src = per_source.get(str(sh.source), [])
+        if not relax:
+            if len(src) >= s.per_source_cap:
+                sh.reason = "rejected:per_source_cap"
+                return False
+            if sum(x.win_end - x.win_start for x in src) >= s.per_source_frac * s.target:
+                sh.reason = "rejected:per_source_frac"
+                return False
+            if per_bucket.get(sh.bucket, 0) >= bucket_cap:
+                sh.reason = "rejected:bucket_quota"
+                return False
+        for other in selected:
+            if other.source == sh.source and abs(other.start - sh.start) < s.min_gap:
+                sh.reason = "rejected:too_close"
+                return False
+            if hamming(sh.hash or 0, other.hash or 0) <= s.dup_hamming:
+                sh.reason = f"rejected:duplicate_of_{other.id}"
+                return False
+        return True
+
+    for relax in (False, True):
+        for sh in candidates:
+            if sh in selected:
+                continue
+            total = sum(x.win_end - x.win_start for x in selected)
+            if total >= s.target and sh.id not in pin:
+                if not sh.reason:
+                    sh.reason = "rejected:target_reached"
+                continue
+            choose_window(sh, analyses[str(sh.source)], s)
+            if try_accept(sh, relax):
+                sh.reason = "selected" + ("_pinned" if sh.id in pin else "")
+                selected.append(sh)
+                per_source.setdefault(str(sh.source), []).append(sh)
+                per_bucket[sh.bucket] = per_bucket.get(sh.bucket, 0) + 1
+            elif relax and sh.reason.startswith("rejected:bucket"):
+                sh.reason = "rejected:below_cutoff"
+        if sum(x.win_end - x.win_start for x in selected) >= s.target:
+            break
+    for sh in candidates:
+        if sh not in selected and not sh.reason:
+            sh.reason = "rejected:below_cutoff"
+    selected.sort(key=lambda sh: (sh.event_t, sh.id))
+    return selected
 
 
 # ─────────────────────────────── stills + manifest ─────────────────────────
@@ -367,7 +602,7 @@ def _tc(t: float) -> str:
     return f"{int(m):02d}:{sec:04.1f}"
 
 
-def write_stills(shots: list[Shot], s: Settings, out_base: Path) -> Path:
+def write_stills(shots: list[Shot], s: Settings, out_base: Path, selected: bool = False) -> Path:
     tw, th, cols = 480, 270, 4
     rows = max(1, math.ceil(len(shots) / cols))
     sheet = Image.new("RGB", (cols * tw, rows * (th + 34)), (11, 14, 26))
@@ -377,34 +612,46 @@ def write_stills(shots: list[Shot], s: Settings, out_base: Path) -> Path:
     except Exception:
         font = ImageFont.load_default()
     for k, sh in enumerate(shots):
-        fr = grab_frame(sh.source, (sh.start + sh.end) / 2, tw)
+        mid = (sh.win_start + sh.win_end) / 2 if selected else (sh.start + sh.end) / 2
+        fr = grab_frame(sh.source, mid, tw)
         x, y = (k % cols) * tw, (k // cols) * (th + 34)
         if fr is not None:
             fr = fr.resize((tw, th), Image.LANCZOS)
             sheet.paste(fr, (x, y))
-        tag = "" if sh.usable(s) else "  [short]"
-        d.text((x + 8, y + th + 6),
-               f"{sh.id}  {sh.source.name}  {_tc(sh.start)}  {sh.dur:.1f}s{tag}",
-               font=font, fill=(232, 236, 255))
+        if selected:
+            label = (f"{k + 1}. {sh.id}  {_tc(sh.win_start)}  {sh.win_end - sh.win_start:.1f}s"
+                     f"  score {sh.score:.2f}" + ("  [audio_dead]" if "audio_dead" in sh.flags else ""))
+        else:
+            tag = "" if sh.usable(s) else "  [short]"
+            label = f"{sh.id}  {sh.source.name}  {_tc(sh.start)}  {sh.dur:.1f}s{tag}"
+        d.text((x + 8, y + th + 6), label, font=font, fill=(232, 236, 255))
     path = out_base.with_suffix(".stills.jpg")
     sheet.save(path, quality=90)
     return path
 
 
-def run_m1(folder: Path, out_base: Path, s: Settings) -> dict:
+def run_pipeline(folder: Path, out_base: Path, s: Settings,
+                 exclude: set, pin: set, all_shots_sheet: bool) -> dict:
     caps = capabilities()
     if not caps.get("scdet") or not caps.get("signalstats"):
         raise SystemExit("ffmpeg lacks scdet/signalstats filters (need ffmpeg >= 5.1); run doctor.py")
     files = list_videos(folder, s)
     if not files:
         raise SystemExit(f"no readable videos in {folder}")
-    manifest = {"version": VERSION, "milestone": "M1", "generated": datetime.now(timezone.utc).isoformat(),
-                "folder": str(folder), "params": vars(s), "capabilities": caps, "files": []}
+    manifest = {"version": VERSION, "milestone": "M2", "generated": datetime.now(timezone.utc).isoformat(),
+                "folder": str(folder), "params": {k: v for k, v in vars(s).items()},
+                "capabilities": caps, "files": []}
     all_shots: list[Shot] = []
+    analyses: dict[str, dict] = {}
+    event_offset = 0.0
     for i, (path, info) in enumerate(files, 1):
         t0 = time.time()
         analysis, cached = analyse_cached(path, info, s, caps)
+        analyses[str(path)] = analysis
         shots = shots_for_file(path, info, analysis, s, i)
+        for sh in shots:
+            sh.event_t = event_offset + sh.start
+        event_offset += info["duration"]
         all_shots += shots
         manifest["files"].append({
             "path": str(path), "name": path.name, "duration": round(info["duration"], 3),
@@ -412,36 +659,60 @@ def run_m1(folder: Path, out_base: Path, s: Settings) -> dict:
             "rotation": info["rotation"], "has_audio": info["has_audio"],
             "creation_time": info["creation_time"], "order_basis": info["_t_basis"],
             "cache_key": analysis["key"], "from_cache": cached,
-            "blur_fallback": analysis["video"]["blur_fallback"],
-            "shots": [{"id": sh.id, "start": round(sh.start, 3), "end": round(sh.end, 3),
-                       "dur": round(sh.dur, 3), "cut_score": round(sh.cut_score, 2),
-                       "usable": sh.usable(s)} for sh in shots],
+            "blur_fallback": analysis["video"]["blur_fallback"], "shots": [],
         })
         print(f"  [{i}/{len(files)}] {path.name}: {len(shots)} shots "
               f"({'cache' if cached else f'{time.time() - t0:.0f}s'})")
-    stills = write_stills(all_shots, s, out_base)
+    score_shots(all_shots, analyses, s)
+    selected = select_shots(all_shots, analyses, s, exclude, pin, event_offset)
+    for entry, (path, _info) in zip(manifest["files"], files):
+        entry["shots"] = [{
+            "id": sh.id, "start": round(sh.start, 3), "end": round(sh.end, 3),
+            "dur": round(sh.dur, 3), "cut_score": round(sh.cut_score, 2),
+            "usable": sh.usable(s), "score": sh.score, "sub": sh.sub,
+            "bucket": sh.bucket, "flags": sh.flags, "reason": sh.reason,
+            "window": [round(sh.win_start, 3), round(sh.win_end, 3)] if sh in selected else None,
+        } for sh in all_shots if sh.source == path]
+    sel_total = sum(sh.win_end - sh.win_start for sh in selected)
+    manifest["selection"] = {"target": s.target, "selected_seconds": round(sel_total, 2),
+                             "selected_ids": [sh.id for sh in selected],
+                             "exclude": sorted(exclude), "pin": sorted(pin)}
     manifest["totals"] = {"files": len(files), "shots": len(all_shots),
                           "usable_shots": sum(1 for sh in all_shots if sh.usable(s)),
-                          "footage_seconds": round(sum(i["duration"] for _, i in files), 1)}
+                          "footage_seconds": round(event_offset, 1)}
+    sheet_shots = all_shots if all_shots_sheet else selected
+    stills = write_stills(sheet_shots, s, out_base, selected=not all_shots_sheet)
     mpath = out_base.with_suffix(".manifest.json")
     mpath.write_text(json.dumps(manifest, indent=2))
-    print(f"\n  stills   -> {stills}")
+    print(f"\n  stills   -> {stills} ({'all shots' if all_shots_sheet else 'selected shots'})")
     print(f"  manifest -> {mpath}")
-    print(f"  {manifest['totals']['shots']} shots from {len(files)} files "
-          f"({manifest['totals']['usable_shots']} usable). Review the sheet; "
-          "scoring/selection (M2) and rendering (M3) come next.")
+    print(f"  selected {len(selected)} shots, {sel_total:.1f}s of {s.target:.0f}s target, "
+          f"from {len(all_shots)} detected. Approve the sheet (or --exclude/--pin and re-run); "
+          "rendering (M3) comes next.")
     return manifest
+
+
+# Back-compat alias (M1 name)
+run_m1 = lambda folder, out_base, s: run_pipeline(folder, out_base, s, set(), set(), True)  # noqa: E731
 
 
 # ─────────────────────────────── CLI ───────────────────────────────────────
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description="Template 5 (M1): ingest + shot segmentation + stills "
-                                             "sheet for post-event highlight videos.")
+    ap = argparse.ArgumentParser(description="Template 5 (M2): ingest + segmentation + scoring + "
+                                             "selection for post-event highlight videos. Writes the "
+                                             "selected-shots stills sheet + manifest for approval; "
+                                             "rendering is M3.")
     ap.add_argument("videos", type=Path, help="folder of unculled event videos")
     ap.add_argument("-o", "--output", type=Path, default=Path("highlights"),
                     help="output base name (writes <name>.stills.jpg + <name>.manifest.json)")
     ap.add_argument("--stills", action="store_true",
-                    help="write the stills sheet + manifest (M1's only output; rendering is M3)")
+                    help="write the stills sheet + manifest (the approval artefact)")
+    ap.add_argument("-d", "--duration", type=float, default=Settings.target,
+                    help="target highlight length in seconds (presets: 30 / 60 / 90)")
+    ap.add_argument("--shots", type=int, default=0, help="cap on selected shots (0 = no cap)")
+    ap.add_argument("--exclude", default="", help="comma-separated shot IDs to exclude (from the manifest)")
+    ap.add_argument("--pin", default="", help="comma-separated shot IDs to force-select")
+    ap.add_argument("--all", action="store_true", help="stills sheet shows all detected shots (M1 view)")
     ap.add_argument("--threshold", type=float, default=Settings.threshold,
                     help="scdet cut threshold (good range 8-14; LED walls/confetti may need 12-14)")
     ap.add_argument("--min-shot", type=float, default=Settings.min_shot,
@@ -453,9 +724,14 @@ def main(argv=None) -> None:
         ap.error(f"not a folder: {args.videos}")
     if not (4 <= args.threshold <= 40):
         ap.error("--threshold outside sane range 4-40")
+    if not (5 <= args.duration <= 3600):
+        ap.error("--duration outside sane range 5-3600")
     s = Settings(threshold=args.threshold, min_shot=args.min_shot,
-                 order=args.order, recursive=args.recursive)
-    run_m1(args.videos, args.output, s)
+                 order=args.order, recursive=args.recursive,
+                 target=args.duration, max_shots=args.shots)
+    exclude = {x.strip() for x in args.exclude.split(",") if x.strip()}
+    pin = {x.strip() for x in args.pin.split(",") if x.strip()}
+    run_pipeline(args.videos, args.output, s, exclude, pin, args.all)
 
 
 if __name__ == "__main__":
