@@ -123,8 +123,22 @@ Accurova_850_7897 = Cambodia
 | `--limit`, `--order`, `--card-scale`, `--grain`, `--seed`, `--size`, `--fps`, `--preview`, `--best` | | Same as template 1. `--size 1080x1920` works for vertical |
 
 **Not in the public GitHub repo:** `background.png` and the `template2/` artwork (everything except
-`DancingScript.ttf`) carry client branding, so they live only in the Drive folder. In a fresh clone, pass your own
-with `-b` (template 1) and `-e` / `--desk` (template 2), and copy `polaroid.png` + `camera.png` into `template2/`.
+`DancingScript.ttf`) carry client branding, so they live outside the clone. Point the tools at them
+with the `RHENIUM_ASSETS` environment variable — a Drive-synced assets folder works well, as long
+as no `.git` lives inside it:
+
+```powershell
+# PowerShell (persist with setx, or set per session)
+$env:RHENIUM_ASSETS = "D:\My Drive\AccurovaAssets\rhenium"
+```
+
+Expected layout mirrors the repo paths: `$RHENIUM_ASSETS\background.png`,
+`$RHENIUM_ASSETS\template2\polaroid.png`, `camera.png`, `desk.jpg`, `end_card.png`. Resolution
+order per file: `$RHENIUM_ASSETS` first, then the in-repo spot (so an old in-repo copy still works).
+Explicit `-b` / `-e` / `--desk` flags always win. The Studio honours the same variable. Why:
+clones inside synced folders corrupt — Drive drops `desktop.ini` into `.git\refs` and git fetch
+fails with "bad object refs/...". Keep clones in a plain folder (e.g. `C:\dev`) and sync only the
+assets. See `docs/dev-setup.md` in the repo root for the full clone-migration checklist.
 
 Assets in `template2/` came from the GLS26 project files (`GLS26_GLS Bumper - Polaroid_Long`):
 the desk (base colour, shading and paper texture, without the handwritten quotes), the polaroid

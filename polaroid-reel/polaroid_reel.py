@@ -42,6 +42,26 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"} | (
 )
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 SCRIPT_DIR = Path(__file__).resolve().parent
+
+
+def asset_path(rel: str) -> Path:
+    """Resolve a client-branded asset that is not committed to git.
+
+    Search order: $RHENIUM_ASSETS/<rel> (e.g. a Drive-synced assets folder
+    outside the clone), then <script dir>/<rel> (the legacy in-repo spot).
+    Returns the first existing candidate; when none exists, returns the
+    preferred (env) location so error messages point at the right place.
+    Keeps clones out of synced folders: code syncs via git, assets via Drive.
+    """
+    candidates = []
+    env = os.environ.get("RHENIUM_ASSETS")
+    if env:
+        candidates.append(Path(env) / rel)
+    candidates.append(SCRIPT_DIR / rel)
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]
 PAPER = (246, 245, 240)
 
 # Card resting spots as (x, y) fractions of the frame — arranged around the
@@ -600,8 +620,9 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Folder of photos → floating polaroid highlight video.")
     ap.add_argument("photos", type=Path, help="folder of photos")
     ap.add_argument("-o", "--output", type=Path, default=Path("polaroid_reel.mp4"))
-    ap.add_argument("-b", "--background", type=Path, default=SCRIPT_DIR / "background.png",
-                    help="background image or looping video (default: background.png next to this script)")
+    ap.add_argument("-b", "--background", type=Path, default=asset_path("background.png"),
+                    help="background image or looping video (default: background.png from "
+                         "$RHENIUM_ASSETS, else next to this script)")
     ap.add_argument("-d", "--duration", type=float, help="target length in seconds (fits photos to it)")
     ap.add_argument("-m", "--music", type=Path, help="audio track (looped/trimmed, faded out)")
     ap.add_argument("--limit", type=int, help="use at most N photos, picked evenly across the day")
