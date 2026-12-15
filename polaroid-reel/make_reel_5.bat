@@ -1,8 +1,9 @@
 @echo off
-REM Template 5 (video highlights), M1+M2: drag a folder of event videos onto this file
-REM to get <folder>_highlights.stills.jpg (selected shots) + <folder>_highlights.manifest.json.
-REM Rendering arrives in M3. First time on a laptop: double-click setup.bat.
-REM Edit the options line below per event, e.g. set OPTIONS=-d 90 --threshold 12
+REM Template 5 (video highlights): drag a folder of event videos onto this file.
+REM Default run writes the selected-shots sheet + manifest for approval (no render).
+REM After approving the sheet, add --render (and -t/-l/-m) to OPTIONS and drag again.
+REM First time on a laptop: double-click setup.bat.
+REM Edit the options line below per event, e.g. set OPTIONS=-d 90 --render -t "Event Name 2026" -m "C:\Music\track.mp3"
 set OPTIONS=-d 60
 if "%~1"=="" (
   echo Drag a folder of event videos onto this file.

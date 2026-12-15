@@ -596,6 +596,247 @@ def select_shots(shots: list[Shot], analyses: dict, s: Settings,
     return selected
 
 
+# ─────────────────────────────── rendering (M3) ────────────────────────────
+@dataclass
+class RenderSettings:
+    width: int = 1920
+    height: int = 1080
+    fps: int = 30
+    xfade: float = 0.5
+    audio_mode: str = "duck"       # duck | music | source (D1 default duck)
+    music: Path | None = None
+    title: str = ""
+    subtitle: str = ""
+    logo: Path | None = None
+    credit: str = ""
+    loudness: float = -14.0        # LUFS integrated (-14 social, -16 client)
+    preview: bool = False
+    beat_cuts: bool = True
+
+
+def xfade_offsets(lengths: list[float], trans: float) -> list[float]:
+    """Offsets for an xfade chain: offset_i = sum(lengths[:i+1]) - trans*(i+1)."""
+    out, acc = [], 0.0
+    for i, L in enumerate(lengths[:-1]):
+        acc += L
+        out.append(round(acc - trans * (i + 1), 3))
+    return out
+
+
+def total_duration(lengths: list[float], trans: float) -> float:
+    return sum(lengths) - trans * max(len(lengths) - 1, 0)
+
+
+def snap_to_beats(selected: list[Shot], music: Path, s: Settings) -> None:
+    """Snap each window end to the nearest beat within +-0.4 s (min window 1.5 s)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import beats as bt  # Rhenium's beat finder (numpy)
+        grid = bt.detect(music)
+    except Exception:
+        return
+    if not grid:
+        return
+    t_cursor = 0.0
+    for sh in selected:
+        length = sh.win_end - sh.win_start
+        target_end = t_cursor + length
+        nearest = min(grid, key=lambda b: abs(b - target_end))
+        if abs(nearest - target_end) <= 0.4:
+            new_len = nearest - t_cursor
+            if new_len >= 1.5 and sh.win_start + new_len <= sh.end - 0.1:
+                sh.win_end = sh.win_start + new_len
+        t_cursor += (sh.win_end - sh.win_start) - 0.5  # xfade overlap (default trans)
+
+
+def _aspect(info: dict) -> float:
+    w, h = info["width"], info["height"]
+    if info.get("rotation") in (90, 270):
+        w, h = h, w
+    return w / max(h, 1)
+
+
+def _clip_filter(info: dict, rs: RenderSettings) -> str:
+    """Normalise one clip: cover-crop when aspects are close, blurred-fill
+    plate when they differ by more than 25% (portrait phone clip in 16:9)."""
+    W, H = rs.width, rs.height
+    target_a = W / H
+    src_a = _aspect(info)
+    if abs(src_a - target_a) / target_a <= 0.25:
+        return (f"fps={rs.fps},scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},setsar=1,format=yuv420p")
+    return (f"fps={rs.fps},split[a][b];"
+            f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+            f"gblur=sigma=24,eq=brightness=-0.08[bg];"
+            f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p")
+
+
+def render_clip(sh: Shot, info: dict, rs: RenderSettings, out: Path) -> float:
+    length = sh.win_end - sh.win_start
+    vf = _clip_filter(info, rs)
+    af = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    cmd = [pr.ffmpeg_exe(), "-y", "-loglevel", "error",
+           "-ss", f"{sh.win_start:.3f}", "-i", str(sh.source), "-t", f"{length:.3f}",
+           "-vf", vf]
+    if info["has_audio"]:
+        cmd += ["-af", af, "-c:a", "aac", "-b:a", "192k"]
+    else:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-shortest",
+                "-af", af, "-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+            "-r", str(rs.fps), "-video_track_timescale", "30000", str(out)]
+    subprocess.run(cmd, check=True)
+    return length
+
+
+def _title_png(rs: RenderSettings, out: Path) -> Path | None:
+    if not rs.title:
+        return None
+    img = Image.new("RGBA", (rs.width, rs.height), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    def font(size):
+        for name in ("DejaVuSans-Bold.ttf", "DejaVuSans.ttf"):
+            try:
+                return ImageFont.truetype(name, size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+    d.rectangle([0, rs.height - int(rs.height * 0.22), rs.width, rs.height], fill=(5, 5, 8, 160))
+    d.text((int(rs.width * 0.05), rs.height - int(rs.height * 0.19)), rs.title,
+           font=font(int(rs.height * 0.055)), fill=(255, 255, 255, 255))
+    if rs.subtitle:
+        d.text((int(rs.width * 0.05), rs.height - int(rs.height * 0.11)), rs.subtitle,
+               font=font(int(rs.height * 0.032)), fill=(0, 212, 200, 255))
+    img.save(out)
+    return out
+
+
+def _endcard_png(rs: RenderSettings, out: Path) -> Path:
+    img = Image.new("RGB", (rs.width, rs.height), (255, 255, 255))
+    if rs.logo and Path(rs.logo).exists():
+        logo = Image.open(rs.logo).convert("RGBA")
+        logo.thumbnail((int(rs.width * 0.4), int(rs.height * 0.4)), Image.LANCZOS)
+        img.paste(logo, ((rs.width - logo.width) // 2, (rs.height - logo.height) // 2 - 30), logo)
+        y = (rs.height + logo.height) // 2 + 10
+    else:
+        y = rs.height // 2 - 40
+    d = ImageDraw.Draw(img)
+    try:
+        f1 = ImageFont.truetype("DejaVuSans-Bold.ttf", int(rs.height * 0.05))
+        f2 = ImageFont.truetype("DejaVuSans.ttf", int(rs.height * 0.03))
+    except Exception:
+        f1 = f2 = ImageFont.load_default()
+    if rs.title and not (rs.logo and Path(rs.logo).exists()):
+        d.text((rs.width // 2, y), rs.title, font=f1, fill=(11, 16, 48), anchor="mm")
+        y += int(rs.height * 0.08)
+    if rs.credit:
+        d.text((rs.width // 2, y), rs.credit, font=f2, fill=(11, 16, 48), anchor="mm")
+    img.save(out)
+    return out
+
+
+def _loudnorm_measure(path: Path, target: float) -> dict:
+    r = subprocess.run([pr.ffmpeg_exe(), "-i", str(path), "-vn",
+                        "-af", f"loudnorm=I={target}:TP=-1.5:LRA=11:print_format=json",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr, re.S)
+    return json.loads(m.group(0)) if m else {}
+
+
+def render(selected: list[Shot], infos: dict, rs: RenderSettings, out_path: Path) -> dict:
+    """Assemble selected shots: per-shot normalised clips -> xfade chain ->
+    title overlay + end card -> two-pass loudnorm -> venue-safe encode.
+    Writes <name>.rendering.mp4 and os.replace()s it into place."""
+    if rs.preview:
+        rs.width, rs.height, rs.fps = 960, 540, 24
+    if rs.music and rs.beat_cuts:
+        snap_to_beats(selected, rs.music, Settings())
+    work = Path(tempfile.mkdtemp(prefix="rhenium-highlights-"))
+    lengths, clips = [], []
+    for i, sh in enumerate(selected):
+        clip = work / f"clip{i:03d}.mp4"
+        lengths.append(render_clip(sh, infos[str(sh.source)], rs, clip))
+        clips.append(clip)
+    endcard = _endcard_png(rs, work / "end.png")
+    end_len = 2.0
+    title_png = _title_png(rs, work / "title.png")
+
+    inputs: list[str] = []
+    for c in clips:
+        inputs += ["-i", str(c)]
+    n = len(clips)
+    inputs += ["-loop", "1", "-t", str(end_len), "-i", str(endcard)]          # n
+    if title_png:
+        inputs += ["-loop", "1", "-t", "3.2", "-i", str(title_png)]          # n+1 (bounded: overlay window)
+    music_idx = None
+    if rs.music and rs.audio_mode in ("duck", "music"):
+        inputs += ["-i", str(rs.music)]
+        music_idx = n + (2 if title_png else 1)
+
+    fc = []
+    # xfade demands matching timebases: normalise every video input first
+    for i in range(n + 1):
+        fc.append(f"[{i}:v]settb=AVTB,fps={rs.fps},format=yuv420p[vn{i}]")
+    # video xfade chain (clips, then end card)
+    offsets = xfade_offsets(lengths + [end_len], rs.xfade)
+    prev = "vn0"
+    all_lengths = lengths + [end_len]
+    for i in range(1, n + 1):
+        label = f"vx{i}"
+        fc.append(f"[{prev}][vn{i}]xfade=transition=fade:duration={rs.xfade}:offset={offsets[i - 1]}[{label}]")
+        prev = label
+    total = total_duration(all_lengths, rs.xfade)
+    if title_png:
+        fc.append(f"[{prev}][{n + 1}:v]overlay=0:0:shortest=0:eof_action=pass:enable='between(t,0.3,3.0)'[vt]")
+        prev = "vt"
+    fc.append(f"[{prev}]format=yuv420p[vout]")
+    # audio: acrossfade chain of clip audios
+    aprev = "0:a"
+    for i in range(1, n):
+        label = f"ax{i}"
+        fc.append(f"[{aprev}][{i}:a]acrossfade=d={rs.xfade}[{label}]")
+        aprev = label
+    if music_idx is not None:
+        fc.append(f"[{music_idx}:a]aresample=48000,atrim=0:{total:.3f},"
+                  f"afade=t=out:st={max(total - 1.5, 0):.3f}:d=1.5[mus]")
+        if rs.audio_mode == "duck":
+            fc.append(f"[{aprev}]asplit=2[akey][amixsrc]")
+            fc.append("[mus][akey]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=250[ducked]")
+            fc.append("[ducked][amixsrc]amix=inputs=2:duration=first:normalize=0[aout]")
+        else:
+            fc.append("[mus]anull[aout]")
+    else:
+        fc.append(f"[{aprev}]atrim=0:{total:.3f}[aout]")
+
+    staged = work / "staged.mp4"
+    subprocess.run([pr.ffmpeg_exe(), "-y", "-loglevel", "error", *inputs,
+                    "-filter_complex", ";".join(fc), "-map", "[vout]", "-map", "[aout]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+                    "-c:a", "pcm_s16le", "-r", str(rs.fps), str(staged)], check=True)
+
+    meas = _loudnorm_measure(staged, rs.loudness)
+    ln = (f"loudnorm=I={rs.loudness}:TP=-1.5:LRA=11"
+          f":measured_I={meas.get('input_i', -20)}:measured_TP={meas.get('input_tp', -2)}"
+          f":measured_LRA={meas.get('input_lra', 7)}:measured_thresh={meas.get('input_thresh', -30)}"
+          f":offset={meas.get('target_offset', 0)}:linear=true")
+    maxrate = min(int(24 * (rs.width * rs.height) / (1920 * 1080) * (rs.fps / 30)), 60)
+    tmp_out = out_path.with_suffix(".rendering.mp4")
+    subprocess.run([pr.ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(staged),
+                    "-af", ln, "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p",
+                    "-preset", "veryfast" if rs.preview else "medium",
+                    "-crf", "28" if rs.preview else "18",
+                    "-maxrate", f"{maxrate}M", "-bufsize", f"{maxrate * 2}M",
+                    "-g", str(rs.fps * 2), "-keyint_min", str(rs.fps * 2),
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    "-movflags", "+faststart", str(tmp_out)], check=True)
+    os.replace(tmp_out, out_path)
+    verify = _loudnorm_measure(out_path, rs.loudness)
+    return {"output": str(out_path), "duration": round(total, 2),
+            "clips": n, "loudness_measured": verify.get("input_i"),
+            "loudness_target": rs.loudness, "preview": rs.preview}
+
+
 # ─────────────────────────────── stills + manifest ─────────────────────────
 def _tc(t: float) -> str:
     m, sec = divmod(t, 60)
@@ -631,7 +872,8 @@ def write_stills(shots: list[Shot], s: Settings, out_base: Path, selected: bool 
 
 
 def run_pipeline(folder: Path, out_base: Path, s: Settings,
-                 exclude: set, pin: set, all_shots_sheet: bool) -> dict:
+                 exclude: set, pin: set, all_shots_sheet: bool,
+                 rs: RenderSettings | None = None) -> dict:
     caps = capabilities()
     if not caps.get("scdet") or not caps.get("signalstats"):
         raise SystemExit("ffmpeg lacks scdet/signalstats filters (need ffmpeg >= 5.1); run doctor.py")
@@ -687,8 +929,17 @@ def run_pipeline(folder: Path, out_base: Path, s: Settings,
     print(f"\n  stills   -> {stills} ({'all shots' if all_shots_sheet else 'selected shots'})")
     print(f"  manifest -> {mpath}")
     print(f"  selected {len(selected)} shots, {sel_total:.1f}s of {s.target:.0f}s target, "
-          f"from {len(all_shots)} detected. Approve the sheet (or --exclude/--pin and re-run); "
-          "rendering (M3) comes next.")
+          f"from {len(all_shots)} detected.")
+    if rs is not None:
+        infos = {str(p): i for p, i in files}
+        result = render(selected, infos, rs, out_base.with_suffix(".mp4"))
+        manifest["render"] = result
+        mpath.write_text(json.dumps(manifest, indent=2))
+        print(f"  render   -> {result['output']} ({result['duration']}s, "
+              f"loudness {result['loudness_measured']} LUFS vs {result['loudness_target']} target"
+              f"{', preview' if rs.preview else ''})")
+    else:
+        print("  Approve the sheet (or --exclude/--pin and re-run), then add --render.")
     return manifest
 
 
@@ -719,6 +970,21 @@ def main(argv=None) -> None:
                     help="shots shorter than this merge into a neighbour")
     ap.add_argument("--order", choices=["time", "name"], default="time")
     ap.add_argument("--recursive", action="store_true", help="scan subfolders too")
+    ap.add_argument("--render", action="store_true",
+                    help="render the highlight video after selection (M3); omit for sheet-only approval")
+    ap.add_argument("--preview", action="store_true", help="960x540 draft render for approval")
+    ap.add_argument("-m", "--music", type=Path, default=None, help="music track (licensing is the operator's responsibility)")
+    ap.add_argument("--audio", choices=["duck", "music", "source"], default="duck",
+                    help="duck: source audio over ducked music (default); music: music only; source: no music")
+    ap.add_argument("--size", default="1920x1080", help="output size, e.g. 1080x1920 for vertical")
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--xfade", type=float, default=0.5, help="crossfade seconds")
+    ap.add_argument("-t", "--title", default="", help="event title (opening overlay + end card)")
+    ap.add_argument("-s", "--subtitle", default="")
+    ap.add_argument("-l", "--logo", type=Path, default=None, help="end-card logo PNG")
+    ap.add_argument("--credit", default="", help="end-card credit line, e.g. 'Photography by Accurova'")
+    ap.add_argument("--loudness", type=float, default=-14.0, help="integrated LUFS target (-14 social, -16 client)")
+    ap.add_argument("--no-beat-cuts", action="store_true", help="do not snap cuts to the music beat grid")
     args = ap.parse_args(argv)
     if not args.videos.is_dir():
         ap.error(f"not a folder: {args.videos}")
@@ -731,7 +997,18 @@ def main(argv=None) -> None:
                  target=args.duration, max_shots=args.shots)
     exclude = {x.strip() for x in args.exclude.split(",") if x.strip()}
     pin = {x.strip() for x in args.pin.split(",") if x.strip()}
-    run_pipeline(args.videos, args.output, s, exclude, pin, args.all)
+    rs = None
+    if args.render:
+        try:
+            w, h = (int(x) for x in args.size.lower().split("x"))
+        except ValueError:
+            ap.error("--size must look like 1920x1080")
+        rs = RenderSettings(width=w, height=h, fps=args.fps, xfade=args.xfade,
+                            audio_mode=args.audio, music=args.music, title=args.title,
+                            subtitle=args.subtitle, logo=args.logo, credit=args.credit,
+                            loudness=args.loudness, preview=args.preview,
+                            beat_cuts=not args.no_beat_cuts)
+    run_pipeline(args.videos, args.output, s, exclude, pin, args.all, rs)
 
 
 if __name__ == "__main__":

@@ -229,7 +229,7 @@ title uses the nearest layer instead.
 
 Model licences: Depth Anything V2 Small, Apache-2.0; U2-Net, Apache-2.0. The models are downloaded, not committed.
 
-## Template 5: video highlights (`highlight_reel.py`) — M1+M2
+## Template 5: video highlights (`highlight_reel.py`) — M1+M2+M3
 
 Post-event highlights from a folder of **unculled event videos** (the other templates take photos).
 M1: folder ingest, one cached ffmpeg analysis pass per file (shot detection, exposure/motion/blur
@@ -237,17 +237,27 @@ series, loudness + silences), shot segmentation with flash and pan guards. M2: e
 (sharpness, exposure, audio energy, motion, duration fit; black/frozen/silent-dead shots are
 hard-rejected with the reason recorded) and a greedy diversity selection picks the best seconds
 across the whole event — per-source caps, temporal-bucket coverage, near-duplicate suppression,
-best sub-window per shot snapped to silence boundaries. The approval artefacts are a stills sheet of
-the **selected** shots (score-labelled) plus a JSON manifest explaining every accept/reject.
-Rendering (M3) builds on the same cache.
+best sub-window per shot snapped to silence boundaries. M3: rendering — per-shot normalised clips
+(cover-crop, or blurred-fill plate for mismatched aspects like portrait phone clips), crossfade
+joins, optional title overlay and white logo end card, three audio modes, two-pass loudnorm, and
+the venue-safe encode. The workflow stays approval-gated: run without `--render` first, approve
+the selected-shots sheet, then render (use `--preview` for the draft).
 
 ```bash
 python highlight_reel.py "D:/Event/videos" --stills            # 60 s selection, sheet + manifest
 python highlight_reel.py "D:/Event/videos" -d 90 --stills      # longer target (30/60/90 presets)
 python highlight_reel.py "D:/Event/videos" --exclude f01s003 --pin f02s000   # operator overrides
 python highlight_reel.py "D:/Event/videos" --all               # M1 view: every detected shot
-python highlight_reel.py "D:/Event/videos" --threshold 12      # LED walls/confetti: raise it
+python highlight_reel.py "D:/Event/videos" --render --preview -t "Event Name 2026" -m track.mp3
+python highlight_reel.py "D:/Event/videos" --render -t "Event Name 2026" -l logo.png -m track.mp3
+python highlight_reel.py "D:/Event/videos" --render --size 1080x1920 --loudness -16   # vertical, client loudness
 ```
+
+Audio modes (`--audio`): `duck` (default) keeps source audio over music ducked by sidechain;
+`music` is music only; `source` drops the music. With music, cut points snap to Rhenium's beat
+grid (`--no-beat-cuts` disables). Music licensing is the operator's responsibility. The render
+writes `<output>.rendering.mp4` and swaps it in only on success; the manifest records the
+measured loudness against target.
 
 Or drag a video folder onto `make_reel_5.bat`. Analysis is cached per file under
 `~/.accurova-rhenium/cache/highlights/` (path + size + mtime + params), so re-runs are seconds.
