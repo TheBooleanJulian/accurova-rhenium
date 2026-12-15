@@ -22,6 +22,18 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(ROOT, 'studio', 'index.html')
 PROJECTS = os.path.join(ROOT, 'projects')
 POLAROID = os.path.join(ROOT, 'polaroid-reel')
+
+
+def _asset(rel):
+    """Client-branded asset resolution, mirroring polaroid_reel.asset_path:
+    $RHENIUM_ASSETS first (Drive-synced assets outside the clone), then in-repo."""
+    env = os.environ.get('RHENIUM_ASSETS')
+    candidates = [os.path.join(env, rel)] if env else []
+    candidates.append(os.path.join(POLAROID, rel))
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return candidates[0]
 CACHE = os.environ.get('RHENIUM_CACHE') or os.environ.get('TBJ_REELS_CACHE') or os.path.join(os.path.expanduser('~'), '.accurova-rhenium', 'cache')
 # Renamed from TBJ-reels: keep using the old cache folder until it is moved, so nothing is re-rendered.
 _OLD = os.path.join(os.path.expanduser('~'), '.tbj-reels', 'cache')
@@ -695,9 +707,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 templates = sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, 'presets')) if f.endswith('.json'))
                 with JOBS_LOCK: jobs = [j.summary() for j in JOBS.values()]
                 return self._send(200, {'projects': projects, 'templates': templates, 'jobs': jobs[::-1],
-                                        'polaroid_defaults': {'background': os.path.join(POLAROID, 'background.png'),
-                                                              'end_card': os.path.join(POLAROID, 'template2', 'end_card.png'),
-                                                              'desk': os.path.join(POLAROID, 'template2', 'desk.jpg')}})
+                                        'polaroid_defaults': {'background': _asset('background.png'),
+                                                              'end_card': _asset(os.path.join('template2', 'end_card.png')),
+                                                              'desk': _asset(os.path.join('template2', 'desk.jpg'))}})
             if u.path == '/api/env': return self._send(200, env_info())
             if u.path == '/api/bundle': return self._send(200, project_bundle(q.get('name', [''])[0]))
             if u.path == '/api/project': return self._send(200, project_detail(q.get('name', [''])[0]))
