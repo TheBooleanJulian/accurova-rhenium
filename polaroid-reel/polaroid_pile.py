@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 import polaroid_reel as pr
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-ASSETS = SCRIPT_DIR / "template2"
+ASSETS = SCRIPT_DIR / "template2"   # legacy fallback; per-file resolution via pr.asset_path()
 
 # polaroid.png geometry: frame 525x637, photo window (left, top, right, bottom)
 FRAME_W, FRAME_H = 525, 637
@@ -156,11 +156,11 @@ class Sprite:
 class Assets:
     def __init__(self, s: Settings, desk: Path, end_card: Path):
         self.s = s
-        self.frame_src = np.asarray(Image.open(ASSETS / "polaroid.png").convert("RGBA"))
-        self.camera_src = np.asarray(Image.open(ASSETS / "camera.png").convert("RGBA"))
+        self.frame_src = np.asarray(Image.open(pr.asset_path("template2/polaroid.png")).convert("RGBA"))
+        self.camera_src = np.asarray(Image.open(pr.asset_path("template2/camera.png")).convert("RGBA"))
         self.desk_src = np.asarray(ImageOps.exif_transpose(Image.open(desk)).convert("RGB"))
         self.end_card_src = np.asarray(ImageOps.exif_transpose(Image.open(end_card)).convert("RGB"))
-        font = ASSETS / "DancingScript.ttf"
+        font = pr.asset_path("template2/DancingScript.ttf")
         self.font_path = str(font) if font.exists() else None
 
     def font(self, size: int):
@@ -670,9 +670,9 @@ def main(argv=None) -> None:
     ap.add_argument("-o", "--output", type=Path, default=Path("polaroid_pile.mp4"))
     ap.add_argument("-d", "--duration", type=float, help="target length in seconds (fits photos to it)")
     ap.add_argument("-m", "--music", type=Path, help="audio track (looped/trimmed, faded out)")
-    ap.add_argument("-e", "--end-card", type=Path, default=ASSETS / "end_card.png",
+    ap.add_argument("-e", "--end-card", type=Path, default=pr.asset_path("template2/end_card.png"),
                     help="image the final print develops into (default: template2/end_card.png)")
-    ap.add_argument("--desk", type=Path, default=ASSETS / "desk.jpg", help="desk background image")
+    ap.add_argument("--desk", type=Path, default=pr.asset_path("template2/desk.jpg"), help="desk background image")
     ap.add_argument("--captions", type=Path,
                     help="captions file (default: captions.txt in the photo folder)")
     ap.add_argument("--per-page", type=int, default=9, help="cards in each pile")
