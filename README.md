@@ -1,8 +1,10 @@
+<p align="center"><img src=".github/assets/hero.png" alt="Accurova Rhenium: Reel, polaroid-recap, interview and presentation video pipeline (Python + ffmpeg) with a local studio UI. Own footage only, graphics drawn in code" width="100%"></p>
+
 # Accurova Rhenium
 
 Preset-driven pipeline for Instagram reels (1080x1920, 30 fps): your own photos and footage plus
 code-drawn text, rings, leader lines, zooms and speed ramps. No AI-generated imagery.
-Also: polaroid event recaps (`polaroid-reel/`) and full edits of **short interviews** and **medium-length
+Also: event recaps from a photo folder (`polaroid-reel/`: polaroid float, polaroid pile, montage, cinematic) and full edits of **short interviews** and **medium-length
 presentations** (`longform.py`), all driven from one local UI, **Accurova Rhenium Studio**.
 Formerly TBJ-reels / thebooleanjulian-reels (renamed 2026-11-20; the old GitHub URL redirects, and `~/.tbj-reels/cache` is still
 read if `~/.accurova-rhenium` does not exist yet).
@@ -27,7 +29,7 @@ which version to keep. (Needs the one-time setup in `web/worker/index.js`'s head
 
 | Section | What it does |
 |---|---|
-| Polaroid recap | Pick a photo folder (no more drag-and-drop), music, background / end card, length, size; Draft or Render; the result plays in the page |
+| Polaroid recap | Pick a photo folder (no more drag-and-drop), music, background / end card, length, size; Draft or Render; the result plays in the page. Templates: Float, Pile, **Montage** (slideshow with slow moves and crossfades, fading to white on the event logo) and **Cinematic** (3D depth moves, title behind the people, depth transitions, cuts on the beat; local depth/people analysis, nothing generated) |
 | Interview | New project from a recording, transcribe, then the **editor**: preview, timeline, inspector, transcript; export |
 | Presentation | Same editor, tuned for talks: chapters, subtitles, slides feed with speaker inset |
 | Reel presets | The original 9:16 HUD presets: stills, rough cut, build, "only scene N", preset JSON editor |
@@ -189,3 +191,12 @@ cd polaroid-reel && pytest -q
 ```
 
 `examples/moon-jupiter-storyboard.jpg`: the 3 Nov 2026 Moon x Jupiter reel (@accurova).
+
+<!-- tbj:license:start · managed by tbj-brand — edits inside are overwritten -->
+## License
+
+This project is dual licensed.
+
+- **Community Edition** — [GNU Affero General Public License v3 (AGPLv3)](LICENSE). Free to use, modify, and self-host. If you distribute a modified version or run it as a network service, you must make the corresponding source available.
+- **Commercial License** — for organisations that want to embed, modify, or distribute this software without AGPLv3's obligations. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
+<!-- tbj:license:end -->

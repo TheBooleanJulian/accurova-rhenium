@@ -40,6 +40,40 @@ def test_polaroid_builds_argv(tmp_path, captured):
     assert '--watch' not in argv
 
 
+def test_montage_builds_argv(tmp_path, captured):
+    photos = tmp_path / 'Event'; photos.mkdir()
+    logo = tmp_path / 'logo.png'; logo.write_bytes(b'png')
+    studio.allow(str(logo))
+    studio.build_polaroid({'template': 3, 'photos': str(photos), 'duration': 45, 'logo': str(logo),
+                           'title': '-Summit 2026', 'subtitle': 'Line\ntwo', 'slide_hold': 3, 'grain': 9})
+    argv = captured[0]['argv']
+    assert argv[1].endswith('montage_reel.py')
+    assert argv[argv.index('-o') + 1] == str(photos) + '_montage.mp4'
+    assert '--title=-Summit 2026' in argv and '--subtitle=Linetwo' in argv   # '=' form, control chars dropped
+    assert argv[argv.index('--logo') + 1] == str(logo) and argv[argv.index('--hold') + 1] == '3'
+    assert '--grain' not in argv                                               # polaroid-only option
+
+
+def test_cinematic_builds_argv(tmp_path, captured):
+    photos = tmp_path / 'Event'; photos.mkdir()
+    studio.build_polaroid({'template': 4, 'photos': str(photos), 'title': 'Summit', 'depth': 0.5,
+                           'beats_per_shot': 4, 'stills': True, 'draft': True})
+    j = captured[0]
+    argv = j['argv']
+    assert argv[1].endswith('cinematic_reel.py') and '--title=Summit' in argv
+    assert argv[argv.index('--depth') + 1] == '0.5' and argv[argv.index('--beats-per-shot') + 1] == '4'
+    assert '--stills' in argv and '--preview' not in argv                     # stills wins over draft
+
+
+def test_montage_rejects_long_text(tmp_path, captured):
+    photos = tmp_path / 'p'; photos.mkdir()
+    with pytest.raises(ValueError):
+        studio.build_polaroid({'template': 3, 'photos': str(photos), 'title': 'x' * 500})
+    with pytest.raises(ValueError):
+        studio.build_polaroid({'template': 9, 'photos': str(photos)})
+    assert not captured
+
+
 @pytest.mark.parametrize('bad', [
     {'photos': ''},
     {'photos': 'Z:/definitely/not/here'},
