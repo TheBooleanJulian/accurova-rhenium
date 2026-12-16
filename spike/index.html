@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accurova Rhenium — browser-only spike (Phase 0)</title>
+<style>
+  :root {
+    --bg: #05060d; --surface: #0b0e1a; --line: #1c2438; --text: #e6edf7; --muted: #8fa0b8;
+    --cyan: #00e5ff; --mag: #ff2bd6; --ok: #39d98a; --warn: #ffb020;
+    --display: "Chakra Petch", "Segoe UI", sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "IBM Plex Sans", "Segoe UI", sans-serif; }
+  header { padding: 22px 28px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+  h1 { margin: 0; font: 700 22px var(--display); letter-spacing: .02em; }
+  h1 span { color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; padding: 18px 28px 40px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { margin: 0 0 8px; font: 600 17px var(--display); }
+  h2 small { color: var(--muted); font: 400 12px var(--mono); margin-left: 8px; }
+  label { display: inline-flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; margin-right: 12px; }
+  select, input[type=file] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 13px var(--mono); }
+  button { background: linear-gradient(90deg, rgba(0,229,255,.16), rgba(255,43,214,.16)); color: var(--text); border: 1px solid rgba(0,229,255,.45); border-radius: 8px; padding: 9px 18px; font: 600 14px var(--display); cursor: pointer; }
+  button:hover { border-color: var(--cyan); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin: 10px 0; }
+  pre { background: #070913; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow: auto; max-height: 280px; font: 12px/1.5 var(--mono); color: #b9c6da; margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; }
+  .progress { margin-top: 10px; background: #070913; border: 1px solid var(--line); border-radius: 6px; height: 22px; position: relative; overflow: hidden; font: 12px var(--mono); color: var(--text); display: flex; align-items: center; padding: 0 8px; }
+  .progress i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, rgba(0,229,255,.35), rgba(255,43,214,.35)); transition: width .2s; }
+  .progress span { position: relative; z-index: 1; }
+  video { width: 100%; max-height: 420px; margin-top: 12px; border-radius: 8px; background: #000; }
+  a { color: var(--cyan); }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Accurova <span>Rhenium</span> // browser-only spike</h1>
+  <div class="sub">Phase 0: WebCodecs + Mediabunny export, Whisper in a worker. No local studio, no install. Everything runs in this tab.</div>
+</header>
+<main>
+  <section class="wide">
+    <h2>Environment <small>capability report</small></h2>
+    <pre id="env">checking…</pre>
+  </section>
+
+  <section>
+    <h2>Export benchmark <small>decode → canvas composite + caption → H.264/AAC → OPFS</small></h2>
+    <div class="row">
+      <label>Fixture / file
+        <input type="file" id="export-file" accept="video/*">
+      </label>
+      <label>H.264 encoder preference
+        <select id="hw">
+          <option value="no-preference" selected>no-preference</option>
+          <option value="prefer-hardware">prefer-hardware</option>
+          <option value="prefer-software">prefer-software</option>
+        </select>
+      </label>
+      <button id="run-export">Run export</button>
+    </div>
+    <p class="hint">No file chosen: uses <code>/fixtures/sample-1080x1920.mp4</code> (20 s, 30 fps, H.264 + AAC).</p>
+    <div class="progress" data-progress="export"><i></i><span>export: idle</span></div>
+    <pre id="export-result">results appear here</pre>
+    <video id="export-video" controls hidden></video>
+    <p><a id="export-download" hidden>Download spike-export.mp4</a></p>
+  </section>
+
+  <section>
+    <h2>Whisper benchmark <small>60 s speech, word timestamps</small></h2>
+    <div class="row">
+      <label>Model
+        <select id="w-model"></select>
+      </label>
+      <label>Device
+        <select id="w-device">
+          <option value="webgpu" selected>webgpu</option>
+          <option value="wasm">wasm</option>
+        </select>
+      </label>
+      <label>dtype
+        <select id="w-dtype">
+          <option value="fp16" selected>fp16</option>
+          <option value="q8">q8</option>
+          <option value="q4">q4</option>
+        </select>
+      </label>
+      <button id="run-whisper">Run transcribe</button>
+    </div>
+    <p class="hint">Uses <code>/fixtures/speech-60s.wav</code> (16 kHz mono). First run downloads the model from Hugging Face; later runs use the browser cache.</p>
+    <div class="progress" data-progress="whisper"><i></i><span>whisper: idle</span></div>
+    <pre id="whisper-result">results appear here</pre>
+  </section>
+
+  <section class="wide">
+    <h2>Log</h2>
+    <pre id="log">ready</pre>
+  </section>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
