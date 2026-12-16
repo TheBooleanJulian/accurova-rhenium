@@ -1,7 +1,8 @@
 # Browser-only Accurova Rhenium — technical design
 
 Status: **draft for approval** (2026-12-16). Phase 0 spike built and measured 2026-12-17 (§12).
-Phase 1 foundation built 2026-12-17 (§13).
+Phase 1 foundation built and deployed 2026-12-17 (§13). Phase 2 first vertical slice (browser
+draft/export pipeline) built 2026-12-17 (§14).
 UX decisions confirmed 2026-12-17: timeline editor stays as the opt-in Advanced layer; guided flow is
 the default for everyone; Julian Unified UI tokens stay on the hosted page.
 Scope chosen: **all processing in the browser, no install, for clients / team / public.**
@@ -693,3 +694,83 @@ Branch `feature/browser-only-phase1` (stacked on `feature/browser-only-spike`).
 - Remaining Phase 2+ items unchanged: Worker render/transcribe pipeline, ported timeline editor,
   audio cleanup/loudness, polaroid recap renderer, reel HUD renderer, model hosting, full UX
   polish/usability testing.
+
+## 14. Phase 2 built: browser draft/export slice (2026-12-17)
+
+Branch `feature/browser-only-phase2`, based on `main` after Phase 1 was merged (PRs #30/#31) and
+deployed to `rhenium.accurova.com` (Worker version `3b3e8594-ae7d-415c-bc38-6465394d78aa`).
+
+### 14.1 What is in place
+
+- **Render plan** (`studio/js/render/plan.js`):
+  - `segmentsFromWords` — port of `cuts.segments_from_words` (pauses, lead/tail, merge, optional
+    filler removal with clean breaks; verified by Node tests).
+  - `buildRenderPlan` — from preset + media metadata + transcript words: manual `preset.clips` or
+    auto cuts from words (or full recording when there is no transcript), `edl.buildEdl`, remapped
+    words, caption mode/style defaults for interview vs presentation (vertical/landscape aware),
+    lower thirds, text overlays, intro, end card and total duration.
+  - Transcript import: `parseSrt` (word timings distributed across each cue) and
+    `parseWordsText` (`.srt` or `{words:[{w,start,end}]}` JSON).
+- **Canvas overlays / transitions** (`studio/js/render/draw.js`):
+  - Word-highlight captions (Chakra Petch, cyan spoken word, outline) and subtitle lines (IBM Plex
+    Sans, dark box), text overlays with fade/slide/pop/typewriter state, lower thirds, intro title
+    and end card; palette/fonts follow the studio look.
+  - Transitions: dissolve, dip to black/white, wipe left/right, slide left/up, zoom, circle.
+- **Browser export engine** (`studio/js/render/export.js`):
+  - Mediabunny `Input(BlobSource)` + `CanvasSink` decode → OffscreenCanvas composite (clip frames
+    + deferred overlap-frame transition blending + overlays) → `CanvasSource` H.264 (8 Mbps
+    full / 3 Mbps draft, 2 s keyframes) + `AudioBufferSource` AAC 128 kbps → `StreamTarget`
+    streamed to OPFS `exports/<name>.mp4` (no whole file in RAM).
+  - Audio: source decode via `AudioBufferSink`, per-clip source slices placed on the edited
+    timeline with linear crossfades at transitions, end-card silence, 1 s chunks encoded.
+  - Modes: `draft` (540p half size with overlays), `export` (project resolution, full quality),
+    `roughcut` (540p video only, no overlays). Progress events (prepare/audio/render/finalize,
+    frame count), cancel via AbortController with partial-file cleanup; export records saved in
+    `meta.json` (`kind`, `file`, bytes, duration, dimensions, frames, words, captions).
+- **Project page UI** (`studio/app/app.js` + `app.css`):
+  - Interview/presentation projects: **Make the video** panel with **Create draft**, **Export full
+    quality**, **Rough cut**, live progress bar (frame/total/%), Cancel, error fix card.
+  - Latest render plays in-page (`<video>` from OPFS blob) with **Download video** and summary
+    line; checklist reflects rendered state.
+  - **Transcript** panel: Import/Replace transcript (`.srt` or words `.json`), saved to OPFS
+    `src/words.json`, reflected in preset as `transcript`; copy tells the user when a draft will use
+    the full recording because no transcript is present.
+  - Notes still editable; Advanced preset/notes view intact.
+
+### 14.2 Tests
+
+- Node: `studio/js/tests/render.test.mjs` (8 tests) added to core/store suite → **22 Node tests
+  pass** (segments/fillers, plan variants, caption styles, manual clips/transitions, SRT/JSON
+  import).
+- Python: `tests/test_web.py`, `tests/test_core_parity.py`, `tests/test_studio.py` → **36 pass**.
+- Browser (`tests/browser/phase2.test.mjs`, headless Edge + playwright-core, production-like
+  headers) → **28 assertions pass**:
+  - Sample interview project (4 s clip) → **Create draft**: 540×960 H.264/AAC, 7.0 s including
+    3 s end card, ffprobe + full ffmpeg decode check, plays in page.
+  - Import `.srt` transcript (6 words) → auto-cut draft shrinks to **4.4 s**, uses captions/words,
+    valid output; frame extracted for pixel sanity.
+  - **Export full quality**: 1080×1920 H.264/AAC in `exports/sample-interview.mp4`, ffmpeg
+    decode check passes; `meta.json` lists draft + export.
+  - Manual two-clip project with a 0.5 s fade: 3.5 s output, 105 frames, valid H.264/AAC.
+  - No off-origin/studio requests, no page or console errors.
+- Observed speed on the test machine: 4 s→7 s draft rendered in ~0.9 s, auto-cut draft in ~0.5 s,
+  full 1080×1920 export similarly fast (hardware/unspecified H.264 encoder).
+
+### 14.3 Still open for Phase 2+ (not built yet)
+
+- **Browser transcription worker** (transformers.js / Whisper): worker code and model hosting are
+  pending; production currently relies on transcript import (`.srt` / words JSON) or the local
+  studio's transcript. Model hosting decision (R2/CDN) and transformers/ONNX WASM vendoring still
+  to do. This is the largest remaining Phase 2 gap.
+- **Moved to Worker**: export currently runs on the main thread (uses OffscreenCanvas/Canvas2D);
+  moving it into a module Worker with the same interface is planned and should preserve timings.
+- **Timeline editor** (port of preview timeline/transcript/inspector UI) and full Guided review
+  checklist/tweaks (style changes, caption look) not yet ported; Advanced view is still preset JSON.
+- **Audio extras**: music bed, beat detection/snapping (`beats.py`), noise reduction/voice
+  clarity, BS.1770 loudness normalisation (currently audio is cut/faded/encoded, source level kept).
+- **Media extras**: proxies for HEVC/ProRes/huge files, b-roll cutaways, chapters/cards beyond
+  intro/lower-thirds/text/end card, stills/storyboard export, cover/image export.
+- **Other media types**: photo-recap and branded-reel renderers (Phase 3/4), plus usability
+  testing, accessibility audit and copy pass (Phase 5).
+- Cloud project sync (`/auth`, `/cloud`) not yet wired into the new shell; sign-in remains hidden
+  unless configured.

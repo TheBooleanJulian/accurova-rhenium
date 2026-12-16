@@ -12,14 +12,9 @@ Brand look: black / cyan / magenta; Orbitron + Exo 2 + Share Tech Mono for the r
 IBM Plex Sans for interviews/presentations, JetBrains Mono in the studio UI (all SIL OFL, bundled in `fonts/`).
 
 ## Accurova Rhenium Studio (the UI)
-**Double-click `studio.bat`** (first time on a laptop: `polaroid-reel\setup.bat`). It opens the editor at
-**https://rhenium.accurova.com** in the browser. Same thing by hand: `python studio.py`.
+**Local studio:** double-click studio.bat (first time on a laptop: polaroid-reel\setup.bat) or run python studio.py --local; it serves the full single-file editor at http://127.0.0.1:8765 on this device.
 
-The website is only the interface. It connects to the studio running on the device it is open on, so footage,
-renders and transcription stay on that device, at that device's speed: PC on the PC, laptop on the laptop. Keep the
-studio window open while you edit. The first time, the browser asks to let the site reach apps on your device: allow
-it (that is the studio on `127.0.0.1`, nothing else). Offline, or to skip the website: `studio.bat --local` opens
-`http://127.0.0.1:8765` served by the studio itself. Same page either way.
+**Browser studio at https://rhenium.accurova.com:** the hosted site is now the browser-only guided app (see docs/browser-only.md). It runs in the browser with no install: projects live in the browser's on-device storage (OPFS), footage is referenced by file handles, and interview/presentation projects can be drafted and exported entirely in the tab (WebCodecs + Canvas + Mediabunny). It no longer pairs with studio.py; the older hosted pairing page is retired. Transcript import (.srt / words JSON) works today; in-browser transcription and the ported timeline editor are the remaining browser phases.
 
 **Sign in with Google** (website only) to open your interview and presentation projects on every device: Projects ->
 Your account -> Upload. After that, saves sync on their own, and a project changed on another device updates when you

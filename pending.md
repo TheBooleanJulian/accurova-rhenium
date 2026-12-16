@@ -2,6 +2,10 @@
 
 Open steps after the 2026-11-20 rebrand (was TBJ-reels / thebooleanjulian-reels). Tick a box when done.
 
+> **Update 2026-12-17:** rhenium.accurova.com now serves the browser-only guided app (Phase 1/2) and no
+> longer pairs with `studio.py`. Use `studio.bat --local` / `python studio.py --local` for the local editor
+> until the ported timeline editor ships; the items below about hosted pairing are historical.
+
 ## 1. Laptop (needed before the studio pairs with the new site)
 - [ ] Open the Drive folder `I:\My Drive\TheBooleanJulian_GD\accurova-rhenium` (it was renamed from `thebooleanjulian-reels`; wait for Drive to finish syncing).
 - [ ] Repoint any shortcut, taskbar pin or bookmark to [`studio.bat`](studio.bat) in the new folder.

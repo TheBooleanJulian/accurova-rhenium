@@ -13,6 +13,8 @@ import {
   pickFootage, pickAnyFiles, validatePicked, normalizePicked,
   humanSize, extOf, isVideoName, isImageName,
 } from './js/store/files.js';
+import { exportProject } from './js/render/export.js';
+import { parseWordsText } from './js/render/plan.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -53,6 +55,11 @@ const state = {
   currentMedia: null,
   currentError: '',
   previewUrl: null,
+  latestExport: null,
+  exportUrl: null,
+  exportError: '',
+  transcript: { count: 0, path: '' },
+  job: null,
   route: parseRoute(),
   flash: null,
   renderSeq: 0,
@@ -186,14 +193,44 @@ async function loadAccount() {
   }
 }
 
+function clearExportUrl() {
+  if (state.exportUrl) { try { URL.revokeObjectURL(state.exportUrl); } catch {} }
+  state.exportUrl = null;
+  state.latestExport = null;
+}
+
 async function loadCurrent(name) {
   state.current = null; state.currentMedia = null; state.currentError = '';
+  clearExportUrl();
+  state.transcript = { count: 0, path: '' };
+  state.exportError = '';
   if (!state.vfs) { state.currentError = 'On-device storage is not available in this browser.'; return; }
   try {
     const p = await readProject(state.vfs, name);
     const media = await mediaStatus(state.vfs, name);
     state.current = p;
     state.currentMedia = media;
+    // Transcript: preset.transcript or src/words.json
+    const candidates = [];
+    if (typeof p.preset?.transcript === 'string' && p.preset.transcript.trim()) candidates.push(p.preset.transcript.trim());
+    candidates.push('src/words.json');
+    for (const rel of candidates) {
+      try {
+        const j = await state.vfs.readJson(name, rel);
+        const ws = Array.isArray(j) ? j : (Array.isArray(j?.words) ? j.words : []);
+        if (ws.length) { state.transcript = { count: ws.length, path: rel }; break; }
+      } catch {}
+    }
+    // Latest finished render for playback/download.
+    const exps = Array.isArray(p.meta.exports) ? p.meta.exports : [];
+    if (exps.length) {
+      const exp = exps.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      try {
+        const file = await state.vfs.readFile(name, exp.file);
+        state.exportUrl = URL.createObjectURL(file);
+        state.latestExport = { ...exp, url: state.exportUrl, fileHandle: file };
+      } catch {}
+    }
   } catch (e) {
     state.currentError = String(e.message || e);
   }
@@ -660,6 +697,81 @@ function mediaStatusText(m) {
   return 'Not linked on this device';
 }
 
+function updateJobUI() {
+  const j = state.job;
+  if (!j) return;
+  const msg = $('#job-msg'), meta = $('#job-meta'), fill = $('#job-fill');
+  if (msg) msg.textContent = j.message || 'Working…';
+  if (fill) fill.style.width = Math.round((j.pct || 0) * 100) + '%';
+  if (meta) meta.textContent = j.totalFrames ? `frame ${j.frame || 0} / ${j.totalFrames} · ${Math.round(j.pct * 100)}%` : `${Math.round((j.pct || 0) * 100)}%`;
+}
+
+function jobPanelView() {
+  const j = state.job;
+  const pct = Math.round((j.pct || 0) * 100);
+  return h('div', { class: 'col', style: 'gap: 10px' },
+    h('div', { class: 'row', style: 'justify-content: space-between' },
+      h('div', { class: 'row' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('strong', null, j.mode === 'export' ? 'Exporting full quality' : j.mode === 'roughcut' ? 'Rough cut' : 'Creating draft')),
+      h('button', { class: 'btn btn--sm btn--danger', type: 'button', onclick: () => { try { j.controller?.abort(); } catch {} } }, 'Cancel')),
+    h('div', { class: 'progress' },
+      h('div', { class: 'progress__meta' }, h('span', { id: 'job-msg' }, j.message || 'Working…'), h('span', { id: 'job-meta' }, j.totalFrames ? `frame ${j.frame || 0} / ${j.totalFrames} · ${pct}%` : `${pct}%`)),
+      h('div', { class: 'progress__track' }, h('div', { class: 'progress__fill', id: 'job-fill', style: `width:${pct}%` }))),
+    h('p', { class: 'body-sm', style: 'margin: 0' }, 'Keep this tab open while it renders. Everything happens on this device; your footage stays in the browser.'));
+}
+
+async function startRender(name, mode) {
+  if (state.job || !state.vfs) return;
+  const controller = new AbortController();
+  state.job = { name, mode, stage: 'prepare', pct: 0, message: 'Starting…', frame: 0, totalFrames: 0, controller };
+  state.exportError = '';
+  render();
+  try {
+    const res = await exportProject({
+      vfs: state.vfs, name, mode, signal: controller.signal,
+      onProgress: (p) => {
+        if (!state.job || state.job.controller !== controller) return;
+        Object.assign(state.job, { stage: p.stage, pct: p.pct, message: p.message, frame: p.frame || 0, totalFrames: p.totalFrames || 0 });
+        updateJobUI();
+      },
+    });
+    state.job = null;
+    await loadCurrent(name);
+    await refreshProjects();
+    setFlash('success', mode === 'export' ? 'Export finished' : 'Draft ready',
+      `${res.width}×${res.height} · ${res.duration.toFixed(1)} s · ${humanSize(res.bytes)} · rendered in ${(res.timing.totalMs / 1000).toFixed(1)} s. Play it below or download it.`);
+    render();
+  } catch (e) {
+    const aborted = e?.name === 'AbortError';
+    state.job = null;
+    if (aborted) {
+      setFlash('info', 'Render cancelled', 'Nothing was saved. You can start another render whenever you are ready.');
+      try { await loadCurrent(name); } catch {}
+    } else {
+      state.exportError = String(e?.message || e);
+      setFlash('danger', 'Render failed', state.exportError);
+      try { await loadCurrent(name); } catch {}
+    }
+    render();
+  }
+}
+
+async function handleTranscriptFile(name, file) {
+  try {
+    const words = parseWordsText(await file.text(), file.name);
+    await state.vfs.writeJson(name, 'src/words.json', { words });
+    const fresh = await readProject(state.vfs, name);
+    fresh.preset.transcript = 'src/words.json';
+    await savePreset(state.vfs, name, fresh.preset);
+    await loadCurrent(name);
+    await refreshProjects();
+    setFlash('success', 'Transcript ready', `${words.length} words loaded. The draft will cut pauses and draw captions from them.`);
+    render();
+  } catch (e) {
+    setFlash('danger', 'Could not read that transcript', String(e?.message || e));
+    render();
+  }
+}
+
 function viewProject() {
   const p = state.current;
   if (state.currentError || !p) {
@@ -672,6 +784,8 @@ function viewProject() {
   const media = state.currentMedia || [];
   const linked = media.filter(m => m.ok).length;
   const missing = media.filter(m => !m.ok);
+  const isTalk = meta.kind === 'interview' || meta.kind === 'presentation';
+  const mainVideo = media.find(m => m.ok && m.file && isVideoName(m.name));
   if (state.previewUrl) { try { URL.revokeObjectURL(state.previewUrl); } catch {} state.previewUrl = null; }
   const firstAvail = media.find(m => m.ok && m.file);
   let preview = null;
@@ -682,7 +796,7 @@ function viewProject() {
   }
   const when = meta.updatedAt ? new Date(meta.updatedAt).toLocaleString('en-SG', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
-  const exportBtn = h('button', { class: 'btn btn--sm', type: 'button', onclick: async () => {
+  const exportBtn = h('button', { class: 'btn btn--sm', type: 'button', disabled: !!state.job, onclick: async () => {
     try {
       const bundle = await exportProjectBundle(state.vfs, name);
       downloadJson(`${name}.rhenium.json`, bundle);
@@ -691,7 +805,7 @@ function viewProject() {
     } catch (e) { setFlash('danger', 'Could not export the project', String(e.message || e)); render(); }
   } }, 'Export project file');
 
-  const deleteBtn = h('button', { class: 'btn btn--sm btn--danger', type: 'button', onclick: async () => {
+  const deleteBtn = h('button', { class: 'btn btn--sm btn--danger', type: 'button', disabled: !!state.job, onclick: async () => {
     const ok = await askConfirm({ title: 'Delete this project?', body: `“${meta.title || name}” and its notes/settings will be removed from this browser. Your original footage files are not touched.`, okLabel: 'Delete project', danger: true });
     if (!ok) return;
     try {
@@ -717,11 +831,69 @@ function viewProject() {
     } catch (e) { setFlash('danger', 'Could not link the files', String(e.message || e)); render(); }
   } }, 'Find files');
 
+  const latest = state.latestExport;
   const checklist = [
     ['ok', 'Project saved in this browser', 'Settings and notes live in on-device storage.'],
-    [media.length && linked === media.length ? 'ok' : 'warn', `${linked} of ${media.length || 0} media file${media.length === 1 ? '' : 's'} linked`, media.length ? (linked === media.length ? 'All footage is connected.' : 'Some files need to be found again before editing.') : 'No footage is linked to this project.'],
-    ['warn', 'Editing and export — next stage', 'Automatic cutting, captions and export are being wired up next. Your project is ready for them and nothing will need re-entering.'],
+    [media.length && linked === media.length ? 'ok' : 'warn', `${linked} of ${media.length || 0} media file${media.length === 1 ? '' : 's'} linked`, media.length ? (linked === media.length ? 'All footage is connected.' : 'Some files need to be found again before rendering.') : 'No footage is linked to this project.'],
+    isTalk
+      ? (latest
+        ? ['ok', 'Video rendered', `${latest.width}×${latest.height} · ${Number(latest.duration || 0).toFixed(1)} s · ${humanSize(latest.bytes)} · ${kindLabel(latest.kind === 'export' ? meta.kind : meta.kind)} ${latest.kind === 'export' ? 'full export' : latest.kind === 'roughcut' ? 'rough cut' : 'draft'}.`]
+        : ['warn', 'Ready to make the video', mainVideo ? 'Use “Create draft” below to render a preview in this browser. The full editor is available under Advanced.' : 'Link your recording first, then create a draft.'])
+      : ['warn', 'Editing and export for this type — next stage', 'Photo recaps and branded reels are wired up in later stages. Your project is saved now.'],
   ];
+
+  // ---- Make the video panel (interview / presentation) ----
+  let makePanel = null;
+  if (isTalk) {
+    const makeChildren = [
+      h('h2', { class: 'panel__title' }, 'Make the video',
+        state.job ? badge('Rendering', 'cyan') : latest ? badge('Ready', 'success') : badge('Not rendered', 'warning')),
+    ];
+    if (state.job) {
+      makeChildren.push(jobPanelView());
+    } else if (!mainVideo) {
+      makeChildren.push(alertBox('warning', 'Link your recording first', 'We need the original recording on this device before a draft can be rendered.', findFilesBtn));
+    } else {
+      const captionNote = state.transcript.count
+        ? `Transcript ready (${state.transcript.count} words): pauses are cut and captions are drawn from it.`
+        : 'No transcript yet — the draft uses the full recording and shows no captions. Import a transcript below to cut pauses and add captions.';
+      makeChildren.push(h('p', { class: 'body-sm', style: 'margin: 0' }, captionNote));
+      makeChildren.push(h('div', { class: 'row' },
+        h('button', { class: 'btn btn--primary btn--lg', type: 'button', onclick: () => startRender(name, 'draft') }, 'Create draft'),
+        h('button', { class: 'btn btn--lg', type: 'button', onclick: () => startRender(name, 'export') }, 'Export full quality'),
+        h('button', { class: 'btn btn--sm btn--ghost', type: 'button', title: 'Video only, half size, no captions or cards', onclick: () => startRender(name, 'roughcut') }, 'Rough cut (no overlays)')));
+      makeChildren.push(h('p', { class: 'body-sm', style: 'margin: 0' }, 'Draft renders at half size (540p) so you can check the edit quickly. Full quality renders at the project resolution. Everything runs in this tab.'));
+    }
+    if (state.exportError) makeChildren.push(alertBox('danger', 'Last render did not finish', state.exportError));
+    if (latest) {
+      makeChildren.push(h('div', { class: 'col', style: 'gap: 8px; margin-top: var(--space-2)' },
+        h('div', { class: 'progress__meta' }, h('span', null, `Latest: ${latest.kind === 'export' ? 'full export' : latest.kind === 'roughcut' ? 'rough cut' : 'draft'} · ${latest.width}×${latest.height} · ${latest.fps} fps · ${latest.frames} frames · ${Number(latest.duration || 0).toFixed(2)} s`), h('span', null, humanSize(latest.bytes))),
+        h('video', { src: latest.url, controls: true, preload: 'metadata', style: 'width: 100%; max-height: 420px; border-radius: var(--radius-md); background: #000' }),
+        h('div', { class: 'row' },
+          h('a', { class: 'btn btn--sm btn--primary', href: latest.url, download: latest.file.split('/').pop() }, 'Download video'),
+          h('span', { class: 'body-sm' }, 'Saved in this browser (exports folder).'))));
+    }
+    makePanel = h('section', { class: 'panel col', style: 'margin-top: var(--space-5)' }, ...makeChildren);
+  }
+
+  // ---- Transcript panel (interview / presentation) ----
+  let transcriptPanel = null;
+  if (isTalk) {
+    const trInput = h('input', { type: 'file', accept: '.srt,.json,application/json', style: 'display:none', 'aria-hidden': 'true' });
+    trInput.addEventListener('change', async () => {
+      const f = trInput.files?.[0];
+      trInput.value = '';
+      if (f) await handleTranscriptFile(name, f);
+    });
+    transcriptPanel = h('section', { class: 'panel col' },
+      h('h2', { class: 'panel__title' }, 'Transcript'),
+      state.transcript.count
+        ? h('div', { class: 'row' }, badge(`${state.transcript.count} words`, 'success'), h('span', { class: 'body-sm' }, state.transcript.path))
+        : h('p', { class: 'body-sm', style: 'margin: 0' }, 'No transcript yet. Import an .srt subtitle file or a words JSON file to cut pauses and draw captions. (Browser transcription is waiting on model hosting; for now use the local studio or import a transcript.)'),
+      h('div', { class: 'row' },
+        trInput,
+        h('button', { class: 'btn btn--sm', type: 'button', disabled: !!state.job, onclick: () => trInput.click() }, state.transcript.count ? 'Replace transcript' : 'Import transcript (.srt or .json)')));
+  }
 
   return [
     flashView(),
@@ -733,6 +905,7 @@ function viewProject() {
         h('h1', { class: 'heading', style: 'font-size: 26px; line-height: 32px' }, meta.title || name),
         h('span', { class: 'mono-sm muted' }, `${name}${when ? ` · saved ${when}` : ''}`)),
       h('div', { class: 'row' }, exportBtn, deleteBtn)),
+    makePanel,
     h('div', { class: 'form-grid', style: 'margin-top: var(--space-5); align-items: start' },
       h('section', { class: 'panel col' },
         h('h2', { class: 'panel__title' }, 'Saved on this device'),
@@ -753,7 +926,7 @@ function viewProject() {
             badge(mediaStatusText(m), m.ok ? 'success' : 'warning'))))
           : h('p', { class: 'body-sm' }, 'No footage is attached to this project.'),
         preview)),
-
+    transcriptPanel ? h('div', { style: 'margin-top: var(--space-4)' }, transcriptPanel) : null,
     h('section', { class: 'panel col', style: 'margin-top: var(--space-4)' },
       h('h2', { class: 'panel__title' }, 'Project notes'),
       h('textarea', { class: 'input', rows: '4', placeholder: 'Anything to remember about this edit…', id: 'notes-box' }, p.notes || ''),
@@ -942,8 +1115,11 @@ async function boot() {
     }
   }
   await loadAccount();
-  window.addEventListener('hashchange', () => { state.wizard = null; state.current = null; state.currentMedia = null; render(); });
-  window.addEventListener('beforeunload', () => { if (state.previewUrl) try { URL.revokeObjectURL(state.previewUrl); } catch {} });
+  window.addEventListener('hashchange', () => { state.wizard = null; state.current = null; state.currentMedia = null; state.job = null; clearExportUrl(); render(); });
+  window.addEventListener('beforeunload', () => {
+    if (state.previewUrl) try { URL.revokeObjectURL(state.previewUrl); } catch {}
+    clearExportUrl();
+  });
   await render();
   // Expose for Playwright smoke tests and debugging (not used by the page itself).
   window.RHENIUM = { state, render, navigate, onImportFile, createSampleProject };

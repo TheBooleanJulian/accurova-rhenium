@@ -227,3 +227,9 @@ pre.code { background: var(--bg); border: 1px solid var(--line); border-radius: 
 .notice-banner { margin-bottom: var(--space-4); }
 .spinner { width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--cyan); border-radius: 50%; animation: spin 0.8s linear infinite; display: inline-block; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.progress { display: flex; flex-direction: column; gap: var(--space-1); }
+.progress__meta { display: flex; justify-content: space-between; gap: var(--space-2); font: 500 11.5px/16px var(--font-mono); color: var(--ink-muted); flex-wrap: wrap; }
+.progress__track { height: 6px; background: var(--surface-overlay); border-radius: var(--radius-pill); overflow: hidden; }
+.progress__fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--magenta)); border-radius: var(--radius-pill); transition: width var(--dur-slow) var(--ease-out); }
+.summary-item .mark.bad { color: var(--danger); }

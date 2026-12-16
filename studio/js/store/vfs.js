@@ -88,6 +88,20 @@ export class Vfs {
     return await (await fh.getFile()).text();
   }
 
+  async readFile(name, rel) {
+    const dir = await this.projectDir(name);
+    const fh = await getFileHandle(dir, rel, false);
+    return await fh.getFile();
+  }
+
+  async writeBytes(name, rel, bytes) {
+    const dir = await this.projectDir(name);
+    const fh = await getFileHandle(dir, rel, true);
+    const w = await fh.createWritable();
+    await w.write(bytes);
+    await w.close();
+  }
+
   async existsFile(name, rel) {
     try { await this.readText(name, rel); return true; } catch { return false; }
   }
