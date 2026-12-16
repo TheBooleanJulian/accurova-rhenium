@@ -19,5 +19,5 @@ Open steps after the 2026-11-20 rebrand (was TBJ-reels / thebooleanjulian-reels)
 ## 3. Cleanup and polish
 - [ ] Rename the dev clone `C:\Users\Temp\dev\tbj-reels-dev` to `accurova-rhenium` (close editors first).
 - [ ] Update the Workers Builds or CI repo link if one was set to the old repo name: https://dash.cloudflare.com (GitHub redirects the old URL, so this isn't urgent).
-- [ ] Decide whether the studio page keeps the Julian Unified UI palette or moves to an Accurova palette ([`studio/index.html`](studio/index.html), token block near line 22).
+- [x] Decide whether the studio page keeps the Julian Unified UI palette or moves to an Accurova palette ([`studio/index.html`](studio/index.html), token block near line 22). -> Keep Julian Unified UI (confirmed 2026-12-17, see `docs/browser-only.md` §11.6).
 - [ ] Re-transcribe Congruence-01 (the transcript is still the broken 228-word one).
