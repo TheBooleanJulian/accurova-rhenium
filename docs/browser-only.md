@@ -1,6 +1,7 @@
 # Browser-only Accurova Rhenium — technical design
 
 Status: **draft for approval** (2026-12-16). Phase 0 spike built and measured 2026-12-17 (§12).
+Phase 1 foundation built 2026-12-17 (§13).
 UX decisions confirmed 2026-12-17: timeline editor stays as the opt-in Advanced layer; guided flow is
 the default for everyone; Julian Unified UI tokens stay on the hosted page.
 Scope chosen: **all processing in the browser, no install, for clients / team / public.**
@@ -621,3 +622,74 @@ Model files cached in the browser profile between runs.
 - Spike artifacts: `spike/package.json`, `spike/serve.py`, `spike/index.html`, `spike/app.js`,
   `spike/whisper-worker.js`, `spike/bench.mjs`, `spike/make_fixtures.py`, `spike/make_speech.ps1`;
   generated results in `spike/out/bench-results.json` and `spike/out/bench-run.log` (gitignored).
+
+## 13. Phase 1 built: browser app foundation (2026-12-17)
+
+Branch `feature/browser-only-phase1` (stacked on `feature/browser-only-spike`).
+
+### 13.1 What is in place
+
+- **Shared core modules** (`studio/js/core/`): `edl.js`, `grade.js`, `subs.js` — pure ES modules
+  extracted from `studio/index.html` / mirrored from `edl.py`, `longform.py`, `subs.py`,
+  `captions.py`. Covered by Node unit tests and a Python parity test; the legacy single-file
+  `studio/index.html` used by `studio.py --local` is untouched.
+- **On-device store** (`studio/js/store/`):
+  - `vfs.js` — OPFS `rhenium/projects/<name>/` with safe path/name validation, atomic-ish text
+    writes, listing, delete, same project-name rules as `studio.py`.
+  - `handles.js` — IndexedDB file-reference store (`project:<name>:media:<id>`) holding
+    `FileSystemFileHandle`s (or `File` blobs on the plain picker fallback), with permission
+    queries and cleanup on project delete.
+  - `projects.js` — project creation with draft presets (`interview`, `presentation`,
+    `photo-recap`, `reel`), `meta.json`/`preset.json`/`notes.md`, media status/relink by
+    name+size, bundle export/import compatible with `studio.py`'s `{v:1, ...}` bundle plus a
+    `rhenium-project` wrapper carrying title/options/media metadata.
+  - `files.js` — File System Access pickers (`showOpenFilePicker` / `showDirectoryPicker`) with
+    `<input type=file>` fallback, drop handling, and plain-language footage validation/fix cards
+    (missing files, skipped types, >2 GB proxies, odd formats).
+  - `capability.js` — required vs optional browser checks and plain summaries/fixes.
+- **Browser-only hosted app** (`studio/app/`, published from `web/build.py` to `web/dist`):
+  - Guided shell in Julian Unified UI (dark default + light toggle, stored theme): Home with
+    the three cards (Photo recap, Interview or talk, Branded reel), dismissible 3-step onboarding,
+    sample project, recent projects, import/export project file.
+  - Guided flow: drag/drop or picker → validation → a few plain questions (name, destination/
+    aspect, recording style, cut strength, captions/filler/sound toggles, optional lower third;
+    sensible defaults) → project saved to OPFS with linked media.
+  - Project page: saved-state checklist, media linked/missing status with **Find files** relink,
+    footage preview, editable notes, export `.rhenium.json`, delete confirmation.
+  - Advanced project view: editable `preset.json` + notes (the opt-in timeline editor slot for
+    Phase 2; no fake controls).
+  - Projects list, Browser check page (full capability list + fixes + copy link), Help page.
+  - Blocked-browser fix card disables starting work; optional sign-in chip appears only when
+    `/auth/me` says Google sign-in is configured.
+- **Build/headers** (`web/build.py`): publishes `studio/app` as root, `studio/js` as `/js`,
+  fonts + OFL texts, and pinned `web/vendor/` assets (Mediabunny 1.66.8 browser bundle + MPL
+  licence); `_headers` now sets the browser-only CSP (`connect-src 'self'`,
+  `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:`, no `127.0.0.1`),
+  `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`,
+  `Cross-Origin-Resource-Policy: same-origin`. The inline theme script moved to `theme-init.js`.
+- **Tests**:
+  - Node: `node --test studio/js/tests/core.test.mjs studio/js/tests/store.test.mjs` — 14 tests
+    covering EDL arithmetic, grade/rotation, caption helpers, validation, capability classification,
+    bundle round-trip and media matching.
+  - Python: `tests/test_core_parity.py` (core JS vs Python engine), updated `tests/test_web.py`
+    (build manifest, headers, no pairing/token code, legacy page version check) — 33 passed
+    together with `tests/test_studio.py`.
+  - Browser: `tests/browser/phase1.test.mjs` drives headless Edge via playwright-core against the
+    built `web/dist` with production isolation headers — **33 assertions pass**: home/capability
+    UI, theme toggle, sample project in OPFS, advanced notes save, export download, drag-drop
+    photo-recap wizard, projects list + delete cleanup in IndexedDB, reload persistence, delete +
+    import project file with missing-media fix state, no off-origin/local-studio requests, and the
+    blocked-browser fix card. Skips cleanly when playwright-core/browser is absent.
+
+### 13.2 Notes / transition
+
+- The hosted build (`web/dist/index.html`) is now the browser-only guided shell; it no longer
+  contains the pairing code or token path. `studio.py` and `studio/index.html` still work for
+  local studio use (`python studio.py --local`); the hosted pairing workflow (`studio.bat` opening
+  `rhenium.accurova.com` without `--local`) is retired by design and should move to local mode or
+  wait until the browser editor replaces it in Phase 2. Nothing was deployed or merged.
+- Phase 1 does not yet render, transcribe or edit; the project page says so plainly and the
+  Advanced view exposes the preset JSON/notes as the seam for Phase 2.
+- Remaining Phase 2+ items unchanged: Worker render/transcribe pipeline, ported timeline editor,
+  audio cleanup/loudness, polaroid recap renderer, reel HUD renderer, model hosting, full UX
+  polish/usability testing.
