@@ -115,6 +115,12 @@ left out: `docs/longform.md`.
 - **Project folders**: `raw/` (untouched originals), `projects/<name>/` (preset, src, work, exports, notes), scaffolded by `new_reel.py`.
 - **`doctor.py`** checks the machine; **`WORKFLOW.md`** + **`CLAUDE.md`** make any Claude session follow the approval-gated process.
 
+## Screenshots
+
+![Web studio home with cards for a photo recap, an interview or talk, and a branded reel](docs/screenshots/home.png)
+
+![Sample project page with linked footage and a preview player](docs/screenshots/sample-project.png)
+
 ## Quick start
 ```bash
 pip install -r requirements.txt            # needs ffmpeg + ffprobe on PATH
