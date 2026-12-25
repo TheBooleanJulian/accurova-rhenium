@@ -403,22 +403,19 @@ Each milestone: feature → dev PR with tests + measured timings → Julian gate
 
 ## 12. Owner decisions (Julian)
 
-Answered 26 Dec 2026 (recommended options accepted):
+All open — Julian to answer. Recommendations noted for each; none are binding until he does.
 
-- **D1 — Default preset & chain policy: DECIDED.** `event-package` is the default for client jobs; default chain policy is length-1 fail-stop. Longer chains are opt-in per shot.
-- **D2 — M1 order: DECIDED.** M1 = suite shell + real-engine registration + Remotion `event-package` + ACE-Step bed first. Blender/Kling stay at M2/M4.
-- **D3 — Timing: DECIDED.** M0a only may start once Rhenium real-footage acceptance and the 31 Dec Zeabur deadline are cleared. No M0b installs and no M1 code before acceptance. If the personal animation urge comes first, do one `internal-mv`/procedural piece directly in Remotion or Blender with a learnings file — no suite shell, no registry.
-- **D4 — Disk: DECIDED.** Stage installs per milestone; M0b installs only M1-selected engines; confirm NVMe headroom at M0b.
-
-Still open:
-
+- **D1** Default preset for client jobs: `event-package` (recommended) or another? Default chain policy: length-1 fail-stop (recommended) vs standing local fallback?
+- **D2** M1 confirmation: suite shell + real-engine registration + Remotion `event-package` + ACE-Step bed first (recommended), or pull Blender/Kling earlier?
+- **D3** Timing: M0a now / after Rhenium acceptance / after 31 Dec Zeabur deadline? (Recommendation: M0a only, once acceptance and the Zeabur deadline clear; no M0b installs or M1 code before acceptance. If the personal animation urge comes first, do one `internal-mv`/procedural piece directly in Remotion or Blender with a learnings file — no suite shell, no registry.)
+- **D4** Disk: confirm ~60GB NVMe headroom, or stage installs per milestone with M0b installing only M1-selected engines (recommended)?
 - **D5** Kling: account/plan appetite (paid tier for commercial + API), monthly spend ceiling, training-use opt-out stance?
 - **D6** Client disclosure line for AI motion/VO/music + cloud-upload consent wording — mandatory when?
 - **D7** Voice cloning scope: Julian only, or clients with consent form (template before M2)?
-- **D8** Review fix rounds (deterministic checks hard-gate; LLM notes advisory). Proposed: max 2 rounds. Confirm?
+- **D8** Review fix rounds (deterministic checks hard-gate; LLM notes advisory). Confirm max 2 rounds?
 - **D9** GPU upgrade appetite if M0b shows 8GB too slow — or accept overnight batching + Kling hero tier?
 - **D10** Pricing per tier (real / design / local-AI / cloud-AI) — set after M1 acceptance, not before.
 - **D11** `photo-cull` merge into Rhenium as registered engine at M1 (recommended) or keep standalone?
 
 ## 13. Explicit non-goals
-No Mac/Phosphene purchase. No YuE2 client use while NC/hardware gates stand. No SaaS/render service for third parties. No silent engine substitution or silent cloud reroute — ever. No adapter code for engines no job has selected. No LLM score as a ship gate or chain trigger. No replacement of existing templates; they become registered engines. No build before D1–D3 answered (answered 26 Dec — see §12; M0a may start only once Rhenium acceptance and the 31 Dec Zeabur deadline clear).
+No Mac/Phosphene purchase. No YuE2 client use while NC/hardware gates stand. No SaaS/render service for third parties. No silent engine substitution or silent cloud reroute — ever. No adapter code for engines no job has selected. No LLM score as a ship gate or chain trigger. No replacement of existing templates; they become registered engines. No build before D1–D3 answered.
